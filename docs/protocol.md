@@ -1831,12 +1831,15 @@ anyway. Present only when `caps` reports the `dns` feature (a `settings` binary 
 - The read path is two `settings get global` calls (~25 ms each) behind a **60 s** cache
   (`state/network-dns.json`), because the network page polls every 5 s.
 - `mode` is `null` when the ROM has the key unset (`settings get` prints the literal `null`).
-  `hostname` is only reported in `hostname` mode; the specifier of a disabled mode is not shown.
+  `hostname` is reported in `hostname` **and** `opportunistic` mode: Android's "Automatic" mode keeps
+  the provider in `private_dns_specifier` too (the reference device runs `opportunistic` with a
+  NextDNS specifier). `off` ignores the specifier, so it is not reported there.
 - `network dns set` writes `private_dns_specifier` **first** and `private_dns_mode` second: a mode of
   `hostname` without a specifier is a resolver that cannot resolve. If the second write fails, the
   specifier is restored (or the key deleted when it was unset before).
-- `--hostname` is required for `--mode hostname` and rejected otherwise; it must be a bare DNS name
-  (1–253 bytes, no whitespace, `/` or `:`), validated **before** any write.
+- `--hostname` is required for `--mode hostname`, accepted for `--mode opportunistic` (the
+  "Automatic" provider) and rejected for `off`; it must be a bare DNS name (1–253 bytes, no
+  whitespace, `/` or `:`), validated **before** any write.
 - The read-back after the writes is cold (the cache is dropped first). A ROM that ignores the write
   reports `"mismatch": true` and keeps its own value; it is not treated as success.
 - Each real transition emits `network_dns_changed` (below); a write the ROM ignored emits nothing.

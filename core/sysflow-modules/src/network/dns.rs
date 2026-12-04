@@ -50,10 +50,18 @@ pub struct State {
 }
 
 impl State {
-    /// The hostname a user would see: only meaningful in `hostname` mode.
+    /// The provider hostname a user would see.
+    ///
+    /// Android keeps `private_dns_specifier` for **both** TLS modes: `hostname` uses it strictly and
+    /// `opportunistic` ("Automatic") uses it as the provider to try opportunistically. The reference
+    /// device proves the second case is real — `mode=opportunistic` with
+    /// `private_dns_specifier=<provider>.dns.nextdns.io` — so reporting the specifier only for
+    /// `hostname` would hide the provider the user actually configured. `off` ignores it.
     pub fn hostname(&self) -> Option<&str> {
         match self.mode.as_deref() {
-            Some("hostname") => self.specifier.as_deref().filter(|name| !name.is_empty()),
+            Some("hostname") | Some("opportunistic") => {
+                self.specifier.as_deref().filter(|name| !name.is_empty())
+            }
             _ => None,
         }
     }
@@ -219,16 +227,19 @@ pub fn set(
             "dns: unknown mode {mode:?}, expected one of {MODES:?}"
         )));
     }
+    // `hostname` requires a specifier; `opportunistic` accepts one (the "Automatic" provider);
+    // `off` has nothing to resolve with, so a hostname there is a user mistake.
     let hostname = match mode {
         "hostname" => {
             let name = hostname
                 .ok_or_else(|| Error::invalid_arg("dns set --mode hostname requires --hostname"))?;
             Some(validate_hostname(name)?)
         }
+        "opportunistic" => hostname.map(validate_hostname).transpose()?,
         _ => {
             if hostname.is_some() {
                 return Err(Error::invalid_arg(
-                    "--hostname only applies to --mode hostname",
+                    "--hostname only applies to --mode hostname or opportunistic",
                 ));
             }
             None

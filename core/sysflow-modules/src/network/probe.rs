@@ -318,12 +318,27 @@ fn netstats_block(fs: &Sysfs, run_command: &CommandRunner<'_>, notes: &mut Vec<S
                      directory or a longer cache"
                 ));
             }
+            // `network apps` (Step 6) needs the per-UID rows, and they sit far below the header
+            // this excerpt keeps; sample them here so the format is known before that code exists.
+            let uid_lines: Vec<String> = text
+                .lines()
+                .filter(|line| line.contains("uid="))
+                .take(5)
+                .map(clip)
+                .collect();
+            if uid_lines.is_empty() {
+                notes.push(
+                    "dumpsys netstats prints no `uid=` rows: `network apps` needs another source"
+                        .to_string(),
+                );
+            }
             json!({
                 "available": true,
                 "ms": ms,
                 "lines": text.lines().count(),
                 "bytes": text.len(),
                 "excerpt": excerpt(&text, EXCERPT_LINES),
+                "uid_lines": uid_lines,
             })
         }
         Err(error) => {
@@ -364,7 +379,7 @@ fn firewall_block(fs: &Sysfs, run_command: &CommandRunner<'_>, notes: &mut Vec<S
         // a dry-run insert would change the table we are inspecting.
         block.insert(
             "owner_match".into(),
-            timed(run_command, &exe, &["-m", "owner", "--help"]),
+            run_grep(run_command, &exe, &["-m", "owner", "--help"], "uid-owner"),
         );
         // The filter table as it is *now*: shows netd's own chains and any pre-existing jump.
         block.insert(
@@ -386,21 +401,17 @@ fn firewall_block(fs: &Sysfs, run_command: &CommandRunner<'_>, notes: &mut Vec<S
         blocks.insert((*name).to_string(), Value::Object(block));
     }
 
+    // The answer comes from `found`, which is computed over the *full* stdout: `iptables -m owner
+    // --help` prints "owner match options" after the generic usage (73 lines on the reference
+    // device), so checking the clipped excerpt produced a false "unavailable" there.
     let owner = blocks
         .get("iptables")
         .and_then(|block| block.get("owner_match"))
-        .and_then(|match_block| match_block.get("excerpt"))
-        .and_then(Value::as_array)
-        .map(|lines| {
-            lines.iter().any(|line| {
-                line.as_str()
-                    .map(|line| line.contains("uid-owner"))
-                    .unwrap_or(false)
-            })
-        });
+        .and_then(|match_block| match_block.get("found"))
+        .and_then(Value::as_bool);
     if owner == Some(false) {
         notes.push(
-            "iptables exists but its help output never mentions uid-owner: -m owner is unavailable"
+            "iptables exists but `-m owner --help` never mentions uid-owner: -m owner is unavailable"
                 .to_string(),
         );
     }
@@ -411,6 +422,35 @@ fn firewall_block(fs: &Sysfs, run_command: &CommandRunner<'_>, notes: &mut Vec<S
         "binaries": found.iter().map(|(name, path)| json!({ "name": name, "path": path })).collect::<Vec<_>>(),
         "blocks": Value::Object(blocks),
     })
+}
+
+/// Run a command and report whether its **full** stdout contains `needle`, with the matching line
+/// as evidence. The excerpt is still clipped for the report; the decision never uses it.
+fn run_grep(run_command: &CommandRunner<'_>, exe: &str, args: &[&str], needle: &str) -> Value {
+    let started = Instant::now();
+    let result = run_command(exe, args, QUICK_TIMEOUT);
+    let ms = started.elapsed().as_millis() as u64;
+    match result {
+        Ok(text) => {
+            let line = text.lines().find(|line| line.contains(needle)).map(clip);
+            json!({
+                "ok": true,
+                "ms": ms,
+                "lines": text.lines().count(),
+                "needle": needle,
+                "found": line.is_some(),
+                "line": line,
+                "excerpt": excerpt(&text, EXCERPT_LINES),
+            })
+        }
+        Err(error) => json!({
+            "ok": false,
+            "ms": ms,
+            "needle": needle,
+            "found": false,
+            "error": error.to_string(),
+        }),
+    }
 }
 
 /// Run a command and keep the head of its stdout: for the runs where the text itself is the answer.

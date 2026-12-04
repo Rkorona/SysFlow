@@ -91,13 +91,17 @@ cat /proc/sys/net/ipv4/tcp_congestion_control
 
 **必须回答的问题**
 
-- [ ] 接口命名（`wlan0` / `rmnet_data0` / `ccmni0` / `pdp0` / `eth0` / `tun0`）与如何区分 Wi-Fi / 移动数据
-- [ ] `iptables` 是否存在、版本、`-m owner` 是否可用、默认后端（legacy / nft）
-- [ ] `ip6tables` 是否可用；IPv6 是否默认开启
+- [x] 接口命名（`wlan0` / `rmnet_data0` / `ccmni0` / `pdp0` / `eth0` / `tun0`）与如何区分 Wi-Fi / 移动数据
+      —— 前綴规则成立；45 个接口里只有 6 个活跃（`docs/modules/network.md`〈Device findings〉§1）
+- [x] `iptables` 是否存在、版本、`-m owner` 是否可用、默认后端（legacy / nft）
+      —— v1.8.11 legacy（v4+v6），无 nft；`-m owner` 旧探针误报不可用（摘录截断），已修，待复跑确认
+- [x] `ip6tables` 是否可用；IPv6 是否默认开启 —— 可用；本次默认路由只有 IPv6（findings §2）
 - [ ] `netd` 是否会在网络切换时清空 filter 表（关键！）
-- [ ] `dumpsys netstats` 的单次耗时与输出规模（能否在 800 ms 内解析）
-- [ ] `cmd netpolicy` 是否存在、`get restrict-background` 输出格式
-- [ ] 是否有 `nettop` / `ss` / `netstat` 可用（决定连接列表的实现）
+- [x] `dumpsys netstats` 的单次耗时与输出规模（能否在 800 ms 内解析）—— 19 ms / 363 行 / 15.7 KB
+- [x] `cmd netpolicy` 是否存在、`get restrict-background` 输出格式
+      —— `Restrict background status: disabled`；`help` 子命令 exit 255
+- [x] 是否有 `nettop` / `ss` / `netstat` 可用（决定连接列表的实现）
+      —— 不需要：`/proc/net/tcp{,6}` 每行带 uid + inode
 - [ ] toybox 是否带 `ip` 子命令
 - [ ] 蜂窝接口在 Wi-Fi 连接时是否仍然存在（决定「按接口阻断」的可行性）
 
@@ -347,6 +351,11 @@ netd 在网络切换、VPN 起停、防火墙策略变更时会重建自己的�
 
 ### P1 遥测（Step 0–3，约 3.5 人日）
 
+> **Step 1 真机探测（2026-12-04）**：`network probe` 已在参考机型跑过一次，输出 42.7 KB，结论与遗留项见
+> `docs/modules/network.md`〈Device findings〉。本次反推出两个探针缺陷并已修复：`-m owner` 只查 20 行摘录
+> （误报不可用，改为检索完整 stdout 并记录命中行）、netstats 只留头部摘录（新增 `uid_lines` 采样供 Step 6
+> 确定格式）。Wi-Fi 探测时关闭，需在 Wi-Fi 连接状态复跑一次。
+>
 > **交付记录（2026-11-30）**：Step 0（协议冻结）、Step 2（骨架 + `network probe`）、Step 3（只读项、
 > `network interfaces`、history、link 事件、APK 概览页）已完成并通过 host 假根单测；Step 1（真机探测）
 > 的代码已就绪（`network probe` 覆盖 §3.1 全部命令），矩阵待真机回填到 `docs/modules/network.md`。

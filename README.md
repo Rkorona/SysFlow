@@ -245,7 +245,7 @@ sysflow network get                     # counters, link, default iface, establi
 sysflow network interfaces              # address list (one `ip` fork, never cached)
 sysflow network dns                     # Private DNS mode + hostname (60 s cache)
 sysflow network dns set --mode hostname --hostname dns.example.com
-sysflow network data-saver            # on/off + which backend answered
+sysflow network data-saver               # on/off + which backend answered
 sysflow network data-saver set on
 sysflow network probe --pretty           # hidden diagnostics: settings / cmd / dumpsys / iptables probe
 ```
@@ -253,7 +253,9 @@ sysflow network probe --pretty           # hidden diagnostics: settings / cmd / 
 Everything in `snapshot` is a file read (`/proc/net/dev`, `/proc/net/route`, `/proc/net/tcp{,6}`,
 `/sys/class/net`), so the 2 s poll forks nothing. Private DNS is a verb because Android persists it:
 the write is a two-key transaction (specifier first, then mode, rolled back if the mode write fails),
-verified by a cold read-back that reports `mismatch: true` when the ROM ignores the change. Data
+verified by a cold read-back that reports `mismatch: true` when the ROM ignores the change. The
+provider hostname is reported for both TLS modes, because Android's "Automatic" mode keeps it in
+`private_dns_specifier` as well. Data
 Saver uses `cmd netpolicy` first and the `data_saver_mode` settings key as a fallback, and says which
 one answered. The per-UID traffic ranking, the connection list and the per-app firewall are still
 design only. Design and phases: [docs/network-module-plan.md](docs/network-module-plan.md); device notes:

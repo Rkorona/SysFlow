@@ -285,10 +285,23 @@ private fun InterfacesSection(state: NetworkViewModel.UiState) {
             }
             return@Column
         }
+        // A modem exposes dozens of placeholder interfaces (epdg*, gre0, rmnet_data2..13) that are
+        // down with no address and no traffic. Listing them all buried the two that matter, so only
+        // the active ones get a row and the rest are counted.
+        val relevant = state.interfaces.filter { it.isRelevant(state.values.defaultIface) }
+        val hidden = state.interfaces.size - relevant.size
         ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            state.interfaces.forEachIndexed { index, iface ->
+            relevant.forEachIndexed { index, iface ->
                 if (index > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                 InterfaceRow(iface)
+            }
+            if (hidden > 0) {
+                Text(
+                    "另有 $hidden 个未启用接口（未启用、无地址、无流量）已折叠",
+                    modifier = Modifier.padding(top = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             state.interfacesMs?.let { ms ->
                 Text(

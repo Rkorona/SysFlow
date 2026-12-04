@@ -20,14 +20,15 @@ order and the state.
 | Process | §3.25 | ✅ implemented, device-verified | optional cross-check items |
 | Storage | §3.26 | 🚧 Step 0–5 host-complete | `storage probe` on device + acceptance |
 | Display / refresh rate | §3.27 | ✅ implemented, **device-accepted 2026-12-03** | — |
-| Network | §3.29 | 🚧 P1 telemetry 2026-11-30; P2 steps 4–5 (`dns`, `data-saver`) 2026-12-03 | P1 device probe + matrix, then P2 Step 6 |
+| Network | §3.29 | 🚧 P1 telemetry 2026-11-30; P2 steps 4–5 2026-12-03; first device probe 2026-12-04 | Re-probe with Wi-Fi on, then P2 Step 6 |
 | App manager | §3.28 | ⬜ design only (`docs/app-manager-module-plan.md`, ~10.5 d) | after network P2 |
 | Polish / release | — | ⬜ | Tile/presets, i18n, v1.0.0 |
 
 ## Delivery order (decided 2026-12-03)
 
-1. **Network — finish P1, then P2.** P1 (telemetry) is already shipped, but its own Step 1 device
-   probe never ran, so `docs/modules/network.md` still has an empty device matrix. Close that first,
+1. **Network — finish P1, then P2.** P1 (telemetry) is shipped and the first device probe ran
+   (2026-12-04), so `docs/modules/network.md` now carries measurements; two items still need a
+   re-run with Wi-Fi connected. Close those first,
    then P2 in plan order: `network dns` (Step 4 ✅) → `network data-saver` (Step 5 ✅) → `network apps` /
    `network connections` (Step 6). P3 (per-app firewall) is re-evaluated after P2 ships.
 2. **App manager** — design is finished (`docs/app-manager-module-plan.md`, §3.28), no code yet.

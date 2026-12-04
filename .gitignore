@@ -41,6 +41,9 @@ coverage/
 keystore.properties
 secrets/
 
+# Device probe dumps (kept locally, not in the repo)
+*-probe.json
+
 # Release artifacts and archives
 dist/
 *.zip

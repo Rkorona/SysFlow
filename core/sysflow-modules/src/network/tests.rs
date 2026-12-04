@@ -988,3 +988,124 @@ fn data_saver_emits_one_event_only_when_the_switch_changes() {
         .collect();
     assert_eq!(events.len(), 1);
 }
+
+// ---- probe: findings from the reference run (2026-12-04) ---------------------------------------
+
+/// A runner whose `-m owner --help` prints the generic usage first and the owner options at the
+/// very end — exactly what iptables 1.8.11 does. The probe used to search only the 20-line excerpt
+/// and therefore reported `-m owner` as unavailable on a device where it works.
+struct LongHelpRunner;
+
+impl LongHelpRunner {
+    fn run(
+        &self,
+        _exe: &str,
+        args: &[&str],
+        _timeout: Duration,
+    ) -> std::result::Result<String, Error> {
+        match args {
+            ["-m", "owner", "--help"] => {
+                let mut text = String::from("iptables v1.8.11 (legacy)\n\nUsage: ...\n");
+                for _ in 0..40 {
+                    text.push_str("  --append  -A chain\n");
+                }
+                text.push_str("owner match options:\n[!] --uid-owner userid\n");
+                Ok(text)
+            }
+            ["-V"] | ["-S"] | ["-S", "OUTPUT"] => Ok(String::new()),
+            _ => Err(Error::io(format!("unexpected: {args:?}"))),
+        }
+    }
+}
+
+#[test]
+fn owner_match_is_detected_beyond_the_excerpt_window() {
+    let (_root, module) = fixture("probe-owner-long");
+    let runner = LongHelpRunner;
+    let value = probe::run_with(&module.fs, &|exe, args, timeout| {
+        runner.run(exe, args, timeout)
+    });
+    assert_eq!(value["firewall"]["owner_match"], json!(true));
+    assert_eq!(
+        value["firewall"]["blocks"]["iptables"]["owner_match"]["found"],
+        json!(true)
+    );
+    let notes: Vec<&str> = value["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        !notes.iter().any(|note| note.contains("uid-owner")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn netstats_keeps_a_sample_of_per_uid_rows() {
+    let (_root, module) = fixture("probe-netstats-uid");
+    let runner = |_exe: &str, args: &[&str], _timeout: Duration| match args {
+        ["netstats"] => Ok("Active interfaces:\n  iface=rmnet_data0\nUID stats:\n  \
+             st=1732000000000 rb=1024 rp=8 tb=2048 tp=16 uid=10123 set=DEFAULT|\n  \
+             st=1732000000000 rb=0 rp=0 tb=0 tp=0 uid=1000 set=FOREGROUND|\n"
+            .to_string()),
+        _ => Err(Error::io(format!("unexpected: {args:?}"))),
+    };
+    let value = probe::run_with(&module.fs, &runner);
+    let rows = value["netstats"]["uid_lines"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{value}");
+    assert!(rows[0].as_str().unwrap().contains("uid=10123"), "{value}");
+}
+
+#[test]
+fn data_saver_reads_the_actual_netpolicy_wording() {
+    let (_root, module) = saver_root("saver-wording", true);
+    let runner = |_exe: &str, args: &[&str], _timeout: Duration| match args {
+        ["netpolicy", "get", "restrict-background"] => {
+            Ok("Restrict background status: disabled\n".to_string())
+        }
+        _ => Err(Error::io(format!("unexpected: {args:?}"))),
+    };
+    let value = data_saver::run(&module.fs, None, &runner).unwrap();
+    assert_eq!(value["enabled"], json!(false));
+    assert_eq!(value["source"], json!("cmd netpolicy"));
+}
+
+#[test]
+fn dns_reports_the_provider_of_an_opportunistic_mode() {
+    // Reference device: mode=opportunistic with a NextDNS specifier — the "Automatic" provider must
+    // not be hidden just because the mode is not `hostname`.
+    let (_root, module) = fixture("dns-opportunistic");
+    let settings = DnsSettings::new(&[
+        (dns::KEY_MODE, "opportunistic"),
+        (dns::KEY_SPECIFIER, "b6b267.dns.nextdns.io"),
+    ]);
+    let value = dns::run(&module.fs, None, &settings.runner()).unwrap();
+    assert_eq!(value["mode"], json!("opportunistic"));
+    assert_eq!(value["hostname"], json!("b6b267.dns.nextdns.io"));
+}
+
+#[test]
+fn dns_set_accepts_a_provider_for_the_opportunistic_mode() {
+    let (_root, module) = fixture("dns-set-opportunistic");
+    let settings = DnsSettings::new(&[(dns::KEY_MODE, "off")]);
+    let value = dns::set(
+        &module.fs,
+        None,
+        None,
+        &settings.runner(),
+        "opportunistic",
+        Some("b6b267.dns.nextdns.io"),
+    )
+    .unwrap();
+    assert_eq!(value["mode"], json!("opportunistic"));
+    assert_eq!(value["hostname"], json!("b6b267.dns.nextdns.io"));
+    assert_eq!(
+        settings.writes(),
+        vec![
+            "private_dns_specifier=b6b267.dns.nextdns.io".to_string(),
+            "private_dns_mode=opportunistic".to_string(),
+        ]
+    );
+}

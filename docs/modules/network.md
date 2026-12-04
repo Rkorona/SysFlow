@@ -5,8 +5,8 @@ Implementation: `core/sysflow-modules/src/network/` (`mod.rs`, `counters.rs`, `r
 Plan and delivery phases: `docs/network-module-plan.md`.
 
 > **Status: phase 1 (telemetry) implemented 2026-11-30; phase 2 steps 4–5 (`network dns`,
-> `network data-saver`) implemented 2026-12-03. Host-tested (62 network unit tests); the device
-> matrix is still pending.**
+> `network data-saver`) implemented 2026-12-03. Host-tested (67 network unit tests). The first device
+> probe ran on 2026-12-04 and is recorded below; two blocks need a second run (see "Open items").**
 > The read-only items, `network interfaces`, the hidden `network probe`, history and the
 > link-change event ship, plus the Private DNS verb (read + transactional two-key write, 60 s
 > cache, `mismatch` on a ROM that ignores it, `network_dns_changed` event) and the Data Saver verb
@@ -22,8 +22,61 @@ Plan and delivery phases: `docs/network-module-plan.md`.
 
 | property | value |
 |---|---|
-| platform | _pending probe run_ |
-| probe file | `/sdcard/network-probe.json` (not yet collected) |
+| platform | Android 16, Samsung build (the display reference device; the probe does not record the model) |
+| interfaces | 45 (`wlan0`, `p2p0`, `wifi-aware0`, `rmnet_data0..13`, `rmnet_ipa0`, `epdg0..13`, `dummy0`, `ifb0/1`, `gre0`, `gretap0`, `erspan0`, `sit0`, `ip6*`, `tunl0`, `lo`) |
+| default route | IPv6 only: `rmnet_data1` metric 1024; the v4 main table had **no** default |
+| probe file | `network-probe.json` (42 759 bytes, 2026-12-04) |
+
+## Device findings (2026-12-04)
+
+Measured, not assumed. Blocks the run could not settle are listed under "Open items".
+
+1. **A modem exposes 45 interfaces, 39 of them noise.** `epdg0..13`, `gre0`, `gretap0`, `erspan0`,
+   `sit0`, `ip6*`, `ifb0/1`, `dummy0` and most `rmnet_data*` are down with no address and no traffic.
+   Only `dummy0`, `lo`, `rmnet_data0/1/8` and `rmnet_ipa0` are up. Prefix classification still holds
+   (`rmnet*` → mobile, `wlan*`/`wifi-aware*` → wifi, `tun*` → vpn, `lo` → loopback, the rest →
+   unknown), but the verb cannot list all 45 rows in a phone UI: the APK keeps the active ones and
+   counts the rest.
+2. **The default route here is IPv6-only.** `/proc/net/route` carried a single non-default row
+   (`rmnet_data0`, mask `FCFFFFFF`); `/proc/net/ipv6_route` had the default (`rmnet_data1`, metric
+   1024). The module's IPv6 fallback is therefore not theoretical — without it `network.link` would
+   be `none` on this device while mobile data is up. `network.default_iface` = `rmnet_data1`.
+3. **`iptables` is v1.8.11 (legacy), v4 and v6, no `nft`.** The filter table already holds 110 rules
+   and the chains of every other owner on the device (`fw_*`, `bw_*`, `oem_*`, `tetherctrl_*`, `st_*`,
+   `firewall_f`, plus third-party-looking `block_*`). `OUTPUT` already has seven jumps and no
+   `SYSFLOW_OUT`. P3 must therefore add exactly one jump and never touch those chains.
+4. **`-m owner` looks available, and the first probe lied about it.** `iptables -m owner --help`
+   prints the generic usage first and the owner options at line ~70; the probe checked only its
+   20-line excerpt and reported `-m owner` unavailable. The probe now searches the full stdout and
+   records the matching line — needs one re-run to confirm on the device.
+5. **`dumpsys netstats` is cheap: 19 ms, 363 lines, 15.7 KB.** The 800 ms budget in the plan has
+   plenty of room, so `network apps` (Step 6) can parse the text dump directly with a 60 s cache.
+   The per-UID row format was not in the old excerpt; the probe now samples five `uid=` lines.
+6. **`cmd netpolicy` works and prints a different wording than assumed:**
+   `Restrict background status: disabled`. `cmd netpolicy help` exits 255 (no help subcommand), so
+   the verb must not depend on it. The `data_saver_mode` settings fallback read `null` (never set).
+   The tolerant `parse_bool` already handles `disabled`/`enabled`, and now has a test for this exact
+   string.
+7. **Private DNS on this device is `opportunistic` with a provider specifier**
+   (`private_dns_specifier=<provider>.dns.nextdns.io`, both reads 23–25 ms). Android's "Automatic"
+   mode carries the specifier too, so the module now reports `hostname` for `opportunistic` as well
+   and `network dns set --mode opportunistic --hostname …` is accepted.
+8. **Wi-Fi was off during the run** (`cmd wifi status` → "Wifi is disabled", `wlan0` down). The
+   `wlan0` naming and the `cmd wifi status` format still need one run with Wi-Fi connected.
+9. **Sockets are readable and cheap**: 114 rows total, 72 `ESTABLISHED`, with `uid` and `inode` in
+   every row — enough for `network connections` (Step 6) to map inode → pid → package.
+10. **`ip -o addr show` works** (`/system/bin/ip`, 11 ms, 4 interfaces with addresses), so
+    `network interfaces` does not fall back to `/proc/net/if_inet6` on this ROM.
+
+## Open items (second probe run)
+
+- [ ] re-run `network probe` with **Wi-Fi connected**: confirm `wlan0` naming, `cmd wifi status`
+      output and whether the cellular interfaces stay up next to Wi-Fi
+- [ ] confirm `firewall.owner_match` is now `true` and `firewall.blocks.iptables.owner_match.line`
+      contains `uid-owner`
+- [ ] read `netstats.uid_lines`: if empty, `network apps` needs another source
+- [ ] whether `netd` flushes the filter table on a network switch (needs `iptables -S` before/after a
+      Wi-Fi ↔ mobile switch) — decides whether P3 needs a jump check on every link event
 
 ## What exists today
 
@@ -160,26 +213,35 @@ one answers:
 
 Each is answered by one block above; tick it off as the probe output is read.
 
-- [ ] interface naming, and whether Wi-Fi / mobile can be told apart by name alone
-- [ ] `iptables` present, version, legacy vs nft, and whether `-m owner` loads
-- [ ] `ip6tables` present; is IPv6 enabled by default
+- [x] interface naming, and whether Wi-Fi / mobile can be told apart by name alone — yes, by prefix;
+      45 interfaces, only 6 active (see findings §1)
+- [x] `iptables` present, version, legacy vs nft, and whether `-m owner` loads — v1.8.11 legacy, v4+v6,
+      owner match pending one re-run with the fixed probe (findings §4)
+- [x] `ip6tables` present; is IPv6 enabled by default — yes, and the default route here was IPv6-only
+      (findings §2)
 - [ ] does `netd` flush the whole filter table on a network switch, or only its own chains
-- [ ] `dumpsys netstats` cost and output size (the 800 ms budget)
-- [ ] `cmd netpolicy` exists and what `get restrict-background` prints
-- [ ] is there a `nettop` / `ss` / `netstat` (decides the connection list)
-- [ ] does toybox ship `ip`
+- [x] `dumpsys netstats` cost and output size — 19 ms / 363 lines / 15.7 KB (findings §5)
+- [x] `cmd netpolicy` exists and what `get restrict-background` prints — `Restrict background status:
+      disabled` (findings §6)
+- [x] is there a `nettop` / `ss` / `netstat` — not needed: `/proc/net/tcp{,6}` carries uid + inode
+      (findings §9)
+- [x] does toybox ship `ip` — `/system/bin/ip` works, 11 ms (findings §10)
 - [ ] does the cellular interface still exist while Wi-Fi is connected (decides per-interface blocking)
 
 ## Measured costs
 
 Host measurements only; the device column is filled after the probe run.
 
-| path | target | host | device |
+| path | target | host | device (2026-12-04) |
 |---|---|---|---|
-| `probe()` (every `caps` / `snapshot` poll) | < 5 ms | `stat` of 4 paths | _pending_ |
-| `collect()` in `snapshot` | < 3 ms | 3 small file reads | _pending_ |
-| `network interfaces` | < 20 ms | 1 fork + 3 reads | _pending_ |
-| `network probe` end to end | < 5 s | - | _pending_ (11 forks + 3 dumpsys/cmd) |
+| `probe()` (every `caps` / `snapshot` poll) | < 5 ms | `stat` of 4 paths | not timed (stat only) |
+| `collect()` in `snapshot` | < 3 ms | 3 small file reads | not timed (file reads only) |
+| `network interfaces` | < 20 ms | 1 fork + 3 reads | `ip -o addr show` 11 ms |
+| `iptables -S` (probe) | < 100 ms | stub | 10 ms (110 rules) |
+| `settings get global private_dns_*` | < 300 ms | stub | 23–25 ms per key |
+| `cmd netpolicy get restrict-background` | < 300 ms | stub | 14 ms |
+| `dumpsys netstats` | < 800 ms | stub | 19 ms (363 lines, 15.7 KB) |
+| `network probe` end to end | < 5 s | - | ~0.3 s (11 forks incl. dumpsys/netstats) |
 
 ## Degradation reasons
 

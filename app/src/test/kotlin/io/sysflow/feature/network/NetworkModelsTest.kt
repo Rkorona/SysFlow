@@ -42,10 +42,41 @@ class NetworkModelsTest {
     }
 
     @Test
-    fun aHostnameIsOnlyReportedInHostnameMode() {
-        // A specifier left behind by a disabled mode must not look like the current resolver.
+    fun aDisabledModeKeepsNoHostname() {
         val state = dnsState(json("""{"mode":"off","source":"settings"}"""))
         assertNull(state.hostname)
+    }
+
+    @Test
+    fun theAutomaticProviderIsKeptFromTheDevice() {
+        // Reference device: mode=opportunistic with a NextDNS specifier. The provider must show.
+        val state = dnsState(
+            json(
+                """{"mode":"opportunistic","hostname":"b6b267.dns.nextdns.io",
+                   "supported_modes":["off","opportunistic","hostname"]}""",
+            ),
+        )
+        assertEquals("opportunistic", state.mode)
+        assertEquals("b6b267.dns.nextdns.io", state.hostname)
+        assertEquals("自动（机会式）", dnsModeLabel(state.mode))
+    }
+
+    @Test
+    fun placeholderInterfacesAreNotRelevant() {
+        assertFalse(
+            NetworkInterface(name = "epdg3", kind = "unknown", up = false).isRelevant(),
+        )
+        assertTrue(
+            NetworkInterface(name = "rmnet_data1", kind = "mobile", up = true).isRelevant(),
+        )
+        // The default route is worth a row even while it is down (it explains "no link").
+        assertTrue(
+            NetworkInterface(name = "wlan0", kind = "wifi", up = false)
+                .isRelevant("wlan0"),
+        )
+        assertTrue(
+            NetworkInterface(name = "lo", kind = "loopback", up = true).isRelevant(),
+        )
     }
 
     @Test

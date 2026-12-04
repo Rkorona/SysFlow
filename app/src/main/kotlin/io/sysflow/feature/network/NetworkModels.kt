@@ -34,6 +34,14 @@ internal fun networkValues(payload: JsonObject): NetworkValues = NetworkValues(
     tcpEstablished = payload["network.tcp_established"]?.jsonPrimitive?.intOrNull,
 )
 
+/** Whether an interface is worth a row: up, addressed, carrying traffic, or the default route. */
+internal fun NetworkInterface.isRelevant(defaultIface: String? = null): Boolean =
+    up ||
+        addresses.isNotEmpty() ||
+        (rxKb ?: 0) > 0 ||
+        (txKb ?: 0) > 0 ||
+        (defaultIface != null && name == defaultIface)
+
 /** One interface out of `network interfaces`. */
 data class NetworkInterface(
     val name: String,
@@ -86,8 +94,9 @@ val DNS_MODES: List<String> = listOf("off", "opportunistic", "hostname")
  * `network dns`.
  *
  * `mode` is null when the ROM leaves `private_dns_mode` unset (`settings get` prints the literal
- * `null`) — that is "system default", not "off". `hostname` is only reported in `hostname` mode, so
- * a specifier left behind by a disabled mode never shows up as the current resolver.
+ * `null`) — that is "system default", not "off". `hostname` is reported for `hostname` and
+ * `opportunistic` modes, because Android's "Automatic" mode also carries the provider specifier
+ * (`mode=opportunistic` + `<provider>.dns.nextdns.io` on the reference device). `off` ignores it.
  */
 data class DnsState(
     val mode: String? = null,
