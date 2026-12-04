@@ -385,7 +385,10 @@ netd 在网络切换、VPN 起停、防火墙策略变更时会重建自己的�
   真机待办：确认本 ROM 的 `cmd netpolicy` 输出格式与 `data_saver_mode` 是否真正生效（`network probe`
   已能报告两者）。
 - **Step 6** `network apps`（netstats 解析 + 60 s 缓存 + 排行页）与 `network connections`（inode 反查 + 预算）。
-  **真机结论（2026-12-04）**：本 ROM 的 `dumpsys netstats` 没有 per-UID 字节段（只有接口/网络级
+  > 另：`network.link` 的多网问题已定位并处理——`ip rule` 是 fwmark/uid 规则、无 `main` lookup，
+> `network interfaces` 增加 `egress`（`ip route get`）作为权威当前链路；Wi-Fi 下实测 `dev wlan0`。
+>
+> **真机结论（2026-12-04）**：本 ROM 的 `dumpsys netstats` 没有 per-UID 字节段（只有接口/网络级
   `Xt stats` 与 UID 计数），因此 `network apps` 按 §4.5 返回 `available:false` + reason，`apps`
   feature 不出现；Step 6 先做 `network connections`（`/proc/net/tcp{,6}` 每行有 uid + inode）。
 

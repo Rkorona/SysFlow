@@ -79,7 +79,12 @@ Measured, not assumed. Blocks the run could not settle are listed under "Open it
    unreachable`) with **no `main` lookup at all**, so `/proc/net/route{,6}` cannot be authoritative.
    Decision: the items stay the cheap fork-free main-table view (documented in §3.29), and
    `network interfaces` gained `egress` — `ip route get 1.1.1.1` parsed to `{iface, kind}` — as the
-   authoritative answer. `network probe` now records that lookup plus the v6 one.
+   authoritative answer. Confirmed with Wi-Fi connected on 2026-12-04: `ip route get 1.1.1.1` →
+   `dev wlan0 … src 192.168.43.139`, while both main tables still had no Wi-Fi default; `ip rule`
+   gained the matching `wlan0` tables and per-uid `lookup wlan0` rules. The v6 lookup answered
+   nothing over that Wi-Fi (no IPv6 path), which is why the verb reports the v4 egress and the probe
+   records both. The probe run in `tmp/` predates the `egress` block, so the raw route dump is the
+   evidence; a later run records it automatically.
 10. **Sockets are readable and cheap**: 114–173 rows, 72–107 `ESTABLISHED`, with `uid` and `inode`
     in every row — enough for `network connections` (Step 6) to map inode → pid → package.
 11. **`ip -o addr show` works** (`/system/bin/ip`, 11 ms, 4 interfaces with addresses), so
@@ -93,8 +98,8 @@ Measured, not assumed. Blocks the run could not settle are listed under "Open it
       `network interfaces.egress` from `ip route get` (findings §9)
 - [x] `dumpsys netstats`: does the dump carry per-UID byte counters? — no; `network apps` stays
       `available:false`, Step 6 continues with `network connections` (findings §5)
-- [ ] re-probe with Wi-Fi connected and confirm `egress` names `wlan0` while the legacy tables say
-      mobile (`network probe` now records both lookups)
+- [x] confirm the Wi-Fi egress — `ip route get 1.1.1.1` → `wlan0` (findings §9); the probe's own
+      `egress` block lands on the next run of the rebuilt binary
 - [ ] whether `netd` flushes the filter table on a network switch (needs `iptables -S` before/after a
       Wi-Fi ↔ mobile switch) — decides whether P3 needs a jump check on every link event
 
@@ -211,7 +216,7 @@ lives in `app/src/main/kotlin/io/sysflow/feature/home/EventCopy.kt`
 /data/adb/modules/sysflow/bin/sysflow network probe --pretty > /sdcard/network-probe.json
 ```
 
-It reports twelve blocks and never fails as a whole; each block reports its own absence. What each
+It reports thirteen blocks and never fails as a whole; each block reports its own absence. What each
 one answers:
 
 | block | question it answers |
@@ -222,6 +227,7 @@ one answers:
 | `sockets` | per-state socket counts and the rows with `uid` + `inode` (P2 needs both to name a connection's owner) |
 | `wireless` | `/proc/net/wireless` (RSSI candidates, since `cmd wifi status` may be absent) |
 | `ip` | whether a usable `ip` exists and how long `ip -o addr show` takes |
+| `egress` | `ip route get` for a v4 and a v6 public address, plus the parsed egress interface (the authoritative current link, findings §9) |
 | `dns` | `private_dns_mode` / `private_dns_specifier` (P2 source) |
 | `netpolicy` | `cmd netpolicy` + the `data_saver_mode` setting fallback (P2 source) |
 | `wifi` | `cmd wifi status` (P2 source for SSID/RSSI) |
