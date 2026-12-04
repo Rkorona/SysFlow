@@ -1,18 +1,20 @@
 # Network module: paths, items and device notes
 
 Implementation: `core/sysflow-modules/src/network/` (`mod.rs`, `counters.rs`, `route.rs`, `ifaces.rs`,
-`tcpsock.rs`, `history.rs`, `dns.rs`, `probe.rs`, `tests.rs`). Protocol: `docs/protocol.md` §3.29.
+`tcpsock.rs`, `connections.rs`, `history.rs`, `dns.rs`, `data_saver.rs`, `probe.rs`, `tests.rs`). Protocol: `docs/protocol.md` §3.29.
 Plan and delivery phases: `docs/network-module-plan.md`.
 
 > **Status: phase 1 (telemetry) implemented 2026-11-30; phase 2 steps 4–5 (`network dns`,
-> `network data-saver`) implemented 2026-12-03. Host-tested (67 network unit tests). The first device
-> probe ran on 2026-12-04 and is recorded below; two blocks need a second run (see "Open items").**
+> `network data-saver`) implemented 2026-12-03; phase 2 step 6 (`network connections`) implemented
+> 2026-12-04. Host-tested (73 network unit tests). The first device
+> probe ran on 2026-12-04 and is recorded below; one open item remains (see "Open items").**
 > The read-only items, `network interfaces`, the hidden `network probe`, history and the
 > link-change event ship, plus the Private DNS verb (read + transactional two-key write, 60 s
-> cache, `mismatch` on a ROM that ignores it, `network_dns_changed` event) and the Data Saver verb
+> cache, `mismatch` on a ROM that ignores it, `network_dns_changed` event), the Data Saver verb
 > (`cmd netpolicy` first, the `data_saver_mode` settings fallback second, cold read-back,
-> `network_data_saver_changed`). The rest of phase 2 (per-UID traffic, connection list) and phase 3
-> (the per-app firewall) are designed and **not** implemented.
+> `network_data_saver_changed`), and `network connections` (bounded `/proc/<pid>/fd` inode-to-PID
+> scan + package resolution). `network apps` is blocked on this ROM (`dumpsys netstats` has no
+> per-UID byte table) and phase 3 (the per-app firewall) is designed and **not** implemented.
 >
 > The "Device findings" section is deliberately empty: it is filled from one `network probe` run on
 > the reference device (Step 1 of the plan). Everything else below is either code-verified or marked
@@ -100,8 +102,11 @@ Measured, not assumed. Blocks the run could not settle are listed under "Open it
       `available:false`, Step 6 continues with `network connections` (findings §5)
 - [x] confirm the Wi-Fi egress — `ip route get 1.1.1.1` → `wlan0` (findings §9); the probe's own
       `egress` block lands on the next run of the rebuilt binary
-- [ ] whether `netd` flushes the filter table on a network switch (needs `iptables -S` before/after a
-      Wi-Fi ↔ mobile switch) — decides whether P3 needs a jump check on every link event
+- [x] whether `netd` flushes the filter table on a network switch (needs `iptables -S` before/after a
+      Wi-Fi ↔ mobile switch) — **confirmed 2026-12-04**: `netd` does **not** flush `filter` or
+      remove unknown user chains; both v4 and v6 `SYSFLOW_TEST` chains and their
+      `-m owner --uid-owner 99999 -j RETURN` rules survived a switch intact. P3 is cleared to
+      proceed with `SYSFLOW_OUT` + `iptables -C` drift check as designed.
 
 ## What exists today
 
@@ -111,13 +116,13 @@ Measured, not assumed. Blocks the run could not settle are listed under "Open it
 | `caps` features | `interfaces`, `counters`, `link`, `sockets`, `dns`, `data_saver` (each only with its source) |
 | items | readonly: `network.rx_kb`, `network.tx_kb`, `network.link`, `network.default_iface`, `network.tcp_established` |
 | `in_snapshot()` | `true`: three file reads, no fork |
-| verbs | `network interfaces`, `network dns` (+ `set`), `network data-saver` (+ `set on|off`), `network probe` (hidden) |
+| verbs | `network interfaces`, `network dns` (+ `set`), `network data-saver` (+ `set on|off`), `network connections` (`--limit`, `--budget-ms`), `network probe` (hidden) |
 | writable items | **none**: `set` is refused by the schema (`read-only`); Private DNS is a verb |
 | `config.json` | never written; no drift, no boot replay, no persisted settings |
 | module state | `state/network.json` (history baseline + last seen link), `state/network-dns.json` and `state/network-data-saver.json` (60 s verb caches) |
 | history | `history/network.jsonl` every 300 s (`rx_kb`, `tx_kb`, `tcp_established`) |
 | events | `network_link_changed`, `network_dns_changed` (notice), `network_data_saver_changed` (info) |
-| APK | 网络 page: link + interfaces + counters + a 24 h traffic curve + a Private DNS card (mode chips, hostname field) + a Data Saver switch (backend label, mismatch note) |
+| APK | 网络 page: link + interfaces + counters + a 24 h traffic curve + a Private DNS card (mode chips, hostname field) + a Data Saver switch (backend label, mismatch note) + 活动连接 sub-screen |
 
 ## Data sources
 
@@ -245,7 +250,8 @@ Each is answered by one block above; tick it off as the probe output is read.
       owner match pending one re-run with the fixed probe (findings §4)
 - [x] `ip6tables` present; is IPv6 enabled by default — yes, and the default route here was IPv6-only
       (findings §2)
-- [ ] does `netd` flush the whole filter table on a network switch, or only its own chains
+- [x] does `netd` flush the whole filter table on a network switch, or only its own chains —
+      only its own chains; custom chain + `-m owner` rule survived v4 and v6 switches intact (2026-12-04)
 - [x] `dumpsys netstats` cost and output size — 19 ms / 363 lines / 15.7 KB (findings §5)
 - [x] `cmd netpolicy` exists and what `get restrict-background` prints — `Restrict background status:
       disabled` (findings §6)

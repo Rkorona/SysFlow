@@ -35,8 +35,8 @@ an allow-list. A new module or event type is always allowed — write the produc
 | `mem` | `pressure` | `mem_pressure_high` | `core/sysflow-modules/src/mem/history.rs:329` |
 | `mem` | `pressure` | `mem_pressure_recovered` | `core/sysflow-modules/src/mem/history.rs:358` |
 | `mem` | `settings` | `mem_setting_contested` | `core/sysflow-modules/src/mem/mod.rs:64` |
-| `network` | `network` | `network_data_saver_changed` | `core/sysflow-modules/src/network/data_saver.rs:282` |
-| `network` | `network` | `network_dns_changed` | `core/sysflow-modules/src/network/dns.rs:303` |
+| `network` | `network` | `network_data_saver_changed` | `core/sysflow-modules/src/network/data_saver.rs:283` |
+| `network` | `network` | `network_dns_changed` | `core/sysflow-modules/src/network/dns.rs:314` |
 | `network` | `network` | `network_link_changed` | `core/sysflow-modules/src/network/history.rs:184` |
 | `process` | `action` | `process_action` | `core/sysflow-modules/src/process/actions.rs:191` |
 | `storage` | `space` | `storage_low_space` | `core/sysflow-modules/src/storage/history.rs:240` |

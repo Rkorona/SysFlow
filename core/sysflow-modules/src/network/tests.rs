@@ -1151,3 +1151,103 @@ fn dns_set_accepts_a_provider_for_the_opportunistic_mode() {
         ]
     );
 }
+
+#[test]
+fn parse_socket_inode_handles_valid_and_invalid_targets() {
+    assert_eq!(
+        connections::parse_socket_inode("socket:[22222]"),
+        Some(22222)
+    );
+    assert_eq!(connections::parse_socket_inode("pipe:[123]"), None);
+    assert_eq!(connections::parse_socket_inode("socket:[abc]"), None);
+    assert_eq!(connections::parse_socket_inode("/dev/null"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn connections_maps_socket_inodes_to_pids_and_packages() {
+    use std::os::unix::fs::symlink;
+
+    let (root, module) = fixture("connections-map");
+    let data_dir = root.join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    // Add one ESTABLISHED IPv6 socket alongside the existing v4 ESTABLISHED socket.
+    write(
+        &root,
+        "proc/net/tcp6",
+        "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+         0: 00000000000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 33333 1\n\
+         1: 00000000000000000000000001000000:C352 00000000000000000000000001000000:01BB 01 00000000:00000000 00:00000000 00000000  1000        0 44444 1\n",
+    );
+
+    // Package list maps uid 10123 -> com.example.app.
+    write(
+        &root,
+        "data/system/packages.list",
+        "com.example.app 10123 0 /data/user/0/com.example.app default:targetSdkVersion=35 none 0 0\n",
+    );
+
+    let fd_dir = root.join("proc/8123/fd");
+    std::fs::create_dir_all(&fd_dir).unwrap();
+    symlink("socket:[22222]", fd_dir.join("14")).unwrap();
+    symlink("/dev/null", fd_dir.join("15")).unwrap();
+
+    let value = connections::run(&module.fs, Some(&data_dir), 50, 1200).unwrap();
+    assert_eq!(value["partial"], json!(false));
+    assert_eq!(value["limit"], json!(50));
+    assert_eq!(value["total_established"], json!(2));
+    assert_eq!(value["other_sockets"], json!(3));
+
+    let rows = value["connections"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+
+    assert_eq!(rows[0]["proto"], json!("tcp"));
+    assert_eq!(rows[0]["state"], json!("ESTABLISHED"));
+    assert_eq!(rows[0]["uid"], json!(10123));
+    assert_eq!(rows[0]["package"], json!("com.example.app"));
+    assert_eq!(rows[0]["pid"], json!(8123));
+
+    assert_eq!(rows[1]["proto"], json!("tcp6"));
+    assert_eq!(rows[1]["uid"], json!(1000));
+    assert!(rows[1]["package"].is_null());
+    assert!(rows[1]["pid"].is_null());
+}
+
+#[test]
+fn connections_respects_limit() {
+    let (root, module) = fixture("connections-limit");
+    write(
+        &root,
+        "proc/net/tcp6",
+        "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+         0: 00000000000000000000000001000000:C352 00000000000000000000000001000000:01BB 01 00000000:00000000 00:00000000 00000000  1000        0 44444 1\n",
+    );
+    let value = connections::run(&module.fs, None, 1, 1200).unwrap();
+    assert_eq!(value["limit"], json!(1));
+    assert_eq!(value["total_established"], json!(2));
+    assert_eq!(value["connections"].as_array().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn connections_marks_partial_when_budget_is_exhausted() {
+    use std::os::unix::fs::symlink;
+
+    let (root, module) = fixture("connections-budget");
+    let fd_dir = root.join("proc/8123/fd");
+    std::fs::create_dir_all(&fd_dir).unwrap();
+    symlink("socket:[22222]", fd_dir.join("14")).unwrap();
+
+    let value = connections::run(&module.fs, None, 50, 0).unwrap();
+    assert_eq!(value["partial"], json!(true));
+    assert!(value["connections"][0]["pid"].is_null());
+}
+
+#[test]
+fn connections_fails_unsupported_when_proc_tcp_is_missing() {
+    let dir = temp("connections-missing");
+    let fs = Sysfs::new(dir);
+    let err = connections::run(&fs, None, 50, 1200).unwrap_err();
+    assert_eq!(err.code, sysflow_core::error::ErrorCode::Unsupported);
+}

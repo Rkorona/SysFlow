@@ -9,6 +9,7 @@ mod display_probe;
 mod mem_apps;
 mod mem_breakdown;
 mod mem_probe;
+mod network_connections;
 mod network_data_saver;
 mod network_dns;
 mod network_interfaces;
@@ -350,6 +351,8 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         // Network phase 1: the interface list (one `ip` fork, never cached) and the hidden Step 1
         // diagnostic. Everything else lives in `snapshot` as plain file reads.
         "interfaces" if module == "network" => network_interfaces::run(reg),
+        // Active TCP connections (P2 Step 6): /proc/net/tcp{,6} + bounded /proc/<pid>/fd scan.
+        "connections" if module == "network" => network_connections::run(reg, rest),
         // Private DNS (P2 Step 4): a two-key settings transaction with a cold read-back, so a
         // verb rather than a snapshot item.
         "dns" if module == "network" => network_dns::run(reg, rest),

@@ -96,7 +96,8 @@ cat /proc/sys/net/ipv4/tcp_congestion_control
 - [x] `iptables` 是否存在、版本、`-m owner` 是否可用、默认后端（legacy / nft）
       —— v1.8.11 legacy（v4+v6），无 nft；`-m owner` 旧探针误报不可用（摘录截断），已修，待复跑确认
 - [x] `ip6tables` 是否可用；IPv6 是否默认开启 —— 可用；本次默认路由只有 IPv6（findings §2）
-- [ ] `netd` 是否会在网络切换时清空 filter 表（关键！）
+- [x] `netd` 是否会在网络切换时清空 filter 表（关键！）
+      —— **2026-12-04 实测确认不会**：`SYSFLOW_TEST` 链及 `-m owner --uid-owner 99999 -j RETURN` 规则在 v4/v6 下切网后完整保留，P3 可直接按设计推进。
 - [x] `dumpsys netstats` 的单次耗时与输出规模（能否在 800 ms 内解析）—— 19 ms / 363 行 / 15.7 KB
 - [x] `cmd netpolicy` 是否存在、`get restrict-background` 输出格式
       —— `Restrict background status: disabled`；`help` 子命令 exit 255
@@ -391,10 +392,19 @@ netd 在网络切换、VPN 起停、防火墙策略变更时会重建自己的�
 > **真机结论（2026-12-04）**：本 ROM 的 `dumpsys netstats` 没有 per-UID 字节段（只有接口/网络级
   `Xt stats` 与 UID 计数），因此 `network apps` 按 §4.5 返回 `available:false` + reason，`apps`
   feature 不出现；Step 6 先做 `network connections`（`/proc/net/tcp{,6}` 每行有 uid + inode）。
+>
+> **交付记录（2026-12-04）**：`network connections`（Step 6）已落地并主机测试通过——`connections.rs`
+> 展开 `/proc/net/tcp{,6}` 的 `ESTABLISHED` 连接并按 `--budget-ms`（默认 1200 ms）限时扫描
+> `/proc/<pid>/fd` 反查 PID 与包名（复用 `process::packages`），超预算返回 `partial: true`；
+> CLI `network connections [--limit N] [--budget-ms M]` 与 APK `NetworkConnectionsScreen.kt`
+> （概览页「查看活动连接」入口）均已接入。
 
 ### P3 防火墙（Step 7–9，约 5.5 人日）
 
 - **Step 7** 规则引擎（纯函数 `(blocked, ifaces, backend) -> Vec<Rule>`）+ 单测。**不写内核**，先把字符串生成与保护门做到可单测。
+  **交付记录（2026-12-04）**：`firewall.rs` 已落地纯函数规则引擎（`build_plan` / `validate_target` /
+  `parse_chain_rules`）与 4 条单测，覆盖 Wi-Fi/移动数据/全断/多接口/`pending`、UID 范围与保护门、
+  `iptables -S SYSFLOW_OUT` 反解。
 - **Step 8** 后端执行：iptables/ip6tables 同步、校验、回滚、drift 重放、事件。
 - **Step 9** APK 防火墙页 + 危险提示 + 一键关闭 + 救援控制台入口。
 

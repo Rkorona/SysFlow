@@ -38,6 +38,9 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
         /** Null when neither Data Saver backend exists, which hides the switch. */
         val dataSaver: DataSaverState? = null,
         val dataSaverBusy: Boolean = false,
+        val connectionsLoading: Boolean = false,
+        val connections: ConnectionsResult? = null,
+        val connectionsError: String? = null,
         val error: String? = null,
     )
 
@@ -159,6 +162,31 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                 .onFailure { cause ->
                     _state.update {
                         it.copy(dataSaverBusy = false, error = cause.message ?: "Data Saver 设置失败")
+                    }
+                }
+        }
+    }
+
+    fun loadConnections(limit: Int = 50) {
+        if (_state.value.connectionsLoading) return
+        _state.update { it.copy(connectionsLoading = true, connectionsError = null) }
+        viewModelScope.launch {
+            runCatching { connectionsResult(client.networkConnections(limit = limit)) }
+                .onSuccess { result ->
+                    _state.update {
+                        it.copy(
+                            connectionsLoading = false,
+                            connections = result,
+                            connectionsError = null,
+                        )
+                    }
+                }
+                .onFailure { cause ->
+                    _state.update {
+                        it.copy(
+                            connectionsLoading = false,
+                            connectionsError = cause.message ?: "无法读取活动连接",
+                        )
                     }
                 }
         }

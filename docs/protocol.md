@@ -1920,7 +1920,7 @@ on reboot, so they must be replayed by `apply-boot` and repaired by the daemon's
 DNS and Data Saver will stay **verbs**, because Android already persists them — the same reasoning
 that makes the display items `persist: false` (§3.27).
 
-Verbs reserved for later phases: `network connections`, `network apps`,
+Verbs reserved for later phases: `network apps`,
 `network firewall status|off|resync`. Features reserved: `apps`, `firewall`, `tcp_tuning`.
 Events reserved: `network_firewall_applied`, `network_firewall_failed`,
 `network_firewall_disabled`.

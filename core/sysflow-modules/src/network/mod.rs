@@ -16,9 +16,11 @@
 //! neither drift nor boot replay. History needs a baseline file (`state/network.json`), which is
 //! module-private state, not a setting.
 
+pub mod connections;
 pub mod counters;
 pub mod data_saver;
 pub mod dns;
+pub mod firewall;
 pub mod history;
 pub mod ifaces;
 pub mod probe;

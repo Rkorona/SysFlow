@@ -54,7 +54,10 @@ import org.koin.androidx.compose.koinViewModel
  * - the traffic series is **traffic per interval**, not a rate, so the chart is labelled as such.
  */
 @Composable
-fun NetworkScreen(modifier: Modifier = Modifier) {
+fun NetworkScreen(
+    modifier: Modifier = Modifier,
+    onOpenConnections: () -> Unit = {},
+) {
     val viewModel: NetworkViewModel = koinViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -75,7 +78,7 @@ fun NetworkScreen(modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item { LinkCard(state) }
+        item { LinkCard(state, onOpenConnections) }
         item { DnsSection(state, viewModel) }
         item { DataSaverSection(state, viewModel) }
         item { TrafficCard(state) }
@@ -94,7 +97,10 @@ fun NetworkScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LinkCard(state: NetworkViewModel.UiState) {
+private fun LinkCard(
+    state: NetworkViewModel.UiState,
+    onOpenConnections: () -> Unit,
+) {
     val values = state.values
     // The verb's `ip route get` answer wins: on a multi-network device the legacy tables behind
     // `values.link` can name the cellular interface while Wi-Fi carries the traffic.
@@ -146,6 +152,14 @@ private fun LinkCard(state: NetworkViewModel.UiState) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (values.tcpEstablished != null) {
+                FilledTonalButton(
+                    onClick = onOpenConnections,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("查看活动连接")
+                }
             }
         }
     }

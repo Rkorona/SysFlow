@@ -142,4 +142,50 @@ class NetworkModelsTest {
         assertEquals("自动（机会式）", dnsModeLabel("opportunistic"))
         assertEquals("指定主机名", dnsModeLabel("hostname"))
     }
+
+    @Test
+    fun connectionsResultParsesRowsAndPartialFlag() {
+        val result = connectionsResult(
+            json(
+                """
+                {
+                  "partial": true,
+                  "elapsed_ms": 120,
+                  "limit": 50,
+                  "total_established": 2,
+                  "other_sockets": 5,
+                  "connections": [
+                    {
+                      "proto": "tcp",
+                      "local": "192.168.1.23:51234",
+                      "remote": "142.250.1.1:443",
+                      "state": "ESTABLISHED",
+                      "uid": 10123,
+                      "package": "com.example.app",
+                      "pid": 8123
+                    },
+                    {
+                      "proto": "tcp6",
+                      "local": "[::1]:51235",
+                      "remote": "[::1]:443",
+                      "state": "ESTABLISHED",
+                      "uid": 1000,
+                      "package": null,
+                      "pid": null
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertTrue(result.partial)
+        assertEquals(120L, result.elapsedMs)
+        assertEquals(2, result.totalEstablished)
+        assertEquals(5, result.otherSockets)
+        assertEquals(2, result.connections.size)
+        assertEquals("com.example.app", result.connections[0].pkg)
+        assertEquals(8123, result.connections[0].pid)
+        assertNull(result.connections[1].pkg)
+        assertEquals("Android 系统 (UID 1000)", uidLabel(result.connections[1].uid))
+    }
 }

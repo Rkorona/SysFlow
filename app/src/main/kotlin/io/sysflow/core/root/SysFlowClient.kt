@@ -399,6 +399,24 @@ class SysFlowClient(private val root: RootExecutor) {
         parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
     }
 
+    /**
+     * Active `ESTABLISHED` TCP/TCPv6 connections with PID and package attribution (protocol §3.29).
+     *
+     * Bounded by [budgetMs] on the `/proc/<pid>/fd` scan; `partial = true` when the budget runs
+     * out instead of failing.
+     */
+    suspend fun networkConnections(limit: Int = 50, budgetMs: Long = 1200): JsonObject =
+        parseEnvelope<JsonObject>(
+            run(
+                "network",
+                "connections",
+                "--limit",
+                limit.toString(),
+                "--budget-ms",
+                budgetMs.toString(),
+            ),
+        ).jsonObject
+
     suspend fun set(module: String, payload: JsonObject, persist: Boolean): ApplyResult =
         writeMutex.withLock {
             val args = buildList {

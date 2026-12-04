@@ -201,3 +201,59 @@ internal fun kindLabel(kind: String): String = when (kind) {
     "loopback" -> "本地回环"
     else -> "其它"
 }
+
+/** One `ESTABLISHED` TCP/TCPv6 row from `network connections`. */
+data class NetworkConnection(
+    val proto: String,
+    val local: String,
+    val remote: String,
+    val state: String,
+    val uid: Int? = null,
+    val pkg: String? = null,
+    val pid: Int? = null,
+)
+
+data class ConnectionsResult(
+    val partial: Boolean = false,
+    val elapsedMs: Long = 0,
+    val limit: Int = 50,
+    val totalEstablished: Int = 0,
+    val otherSockets: Int = 0,
+    val connections: List<NetworkConnection> = emptyList(),
+)
+
+internal fun connectionsResult(payload: JsonObject): ConnectionsResult {
+    val rows = (payload["connections"] as? JsonArray).orEmpty().mapNotNull { entry ->
+        val obj = entry as? JsonObject ?: return@mapNotNull null
+        val proto = obj["proto"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val local = obj["local"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val remote = obj["remote"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        NetworkConnection(
+            proto = proto,
+            local = local,
+            remote = remote,
+            state = obj["state"]?.jsonPrimitive?.contentOrNull ?: "ESTABLISHED",
+            uid = obj["uid"]?.jsonPrimitive?.intOrNull,
+            pkg = obj["package"]?.jsonPrimitive?.contentOrNull,
+            pid = obj["pid"]?.jsonPrimitive?.intOrNull,
+        )
+    }
+    return ConnectionsResult(
+        partial = payload["partial"]?.jsonPrimitive?.booleanOrNull == true,
+        elapsedMs = payload["elapsed_ms"]?.jsonPrimitive?.longOrNull ?: 0L,
+        limit = payload["limit"]?.jsonPrimitive?.intOrNull ?: 50,
+        totalEstablished = payload["total_established"]?.jsonPrimitive?.intOrNull ?: rows.size,
+        otherSockets = payload["other_sockets"]?.jsonPrimitive?.intOrNull ?: 0,
+        connections = rows,
+    )
+}
+
+internal fun uidLabel(uid: Int?): String = when (uid) {
+    null -> "未知 UID"
+    0 -> "内核 / root (UID 0)"
+    1000 -> "Android 系统 (UID 1000)"
+    1001 -> "电话服务 (UID 1001)"
+    1010 -> "WLAN (UID 1010)"
+    1073 -> "网络服务 (UID 1073)"
+    else -> "UID $uid"
+}
