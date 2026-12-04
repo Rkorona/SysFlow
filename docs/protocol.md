@@ -99,7 +99,8 @@ Sections §3.27–§3.29 describe modules that were **designed before they were 
 module ids, item ids, verbs and feature strings are frozen, so a client can be written against them,
 but a client must treat every id that is not present in `caps` / `<module> schema` as `unsupported`.
 §3.27 (display) ships all six items, the three verbs, events and the APK page, and passed device
-acceptance on 2026-12-03; §3.29 (network) ships phase 1 (telemetry) and `network dns`; §3.28 (app
+acceptance on 2026-12-03; §3.29 (network) ships phase 1 (telemetry), `network dns` and
+`network data-saver`; §3.28 (app
 manager) ships nothing yet.
 
 ### 3.1 version
@@ -1746,13 +1747,14 @@ the last three), and any package that would expand to a protected UID.
 Events: `app_action` (action/notice, warning for `clear_data` and `uninstall`),
 `app_list_applied` (action/info).
 
-### 3.29 Network module (`network.*`) — phase 1 telemetry + Private DNS implemented
+### 3.29 Network module (`network.*`) — telemetry, Private DNS and Data Saver implemented
 
-> **Status: phase 1 implemented 2026-11-30; phase 2 step 4 (`network dns`) implemented 2026-12-03.**
-> Plan: `docs/network-module-plan.md`. Measurements, host fixtures and the open device questions:
-> `docs/modules/network.md`. The rest of phase 2 (Data Saver, per-UID traffic ranking, connection
-> list) and phase 3 (the per-app iptables firewall) are designed and not implemented; their ids are
-> listed at the end of this section and must stay `unsupported` until `caps` reports their features.
+> **Status: phase 1 implemented 2026-11-30; phase 2 steps 4–5 (`network dns`, `network data-saver`)
+> implemented 2026-12-03.** Plan: `docs/network-module-plan.md`. Measurements, host fixtures and the
+> open device questions: `docs/modules/network.md`. The rest of phase 2 (per-UID traffic ranking,
+> connection list) and phase 3 (the per-app iptables firewall) are designed and not implemented;
+> their ids are listed at the end of this section and must stay `unsupported` until `caps` reports
+> their features.
 
 Phase 1 is **read-only**. Every item below is `readonly` and `persist: false`, so the module writes
 no `config.json`, takes part in neither `drift` nor boot replay, and its `reset` only drops the
@@ -1839,6 +1841,29 @@ anyway. Present only when `caps` reports the `dns` feature (a `settings` binary 
   reports `"mismatch": true` and keeps its own value; it is not treated as success.
 - Each real transition emits `network_dns_changed` (below); a write the ROM ignored emits nothing.
 
+#### `network data-saver` / `network data-saver set on|off`
+
+The framework's "restrict background" switch. A verb for the same reason as Private DNS: Android
+persists it, so SysFlow never replays or drift-repairs it. Present only when `caps` reports the
+`data_saver` feature (a `cmd` or a `settings` binary exists).
+
+```json
+{"v":1,"ok":true,"data":{"enabled":true,"source":"cmd netpolicy","before":false,"ms":90}}
+```
+
+- Two backends, tried in this order: `cmd netpolicy set|get restrict-background true|false` (the real
+  policy switch, which also owns the "unrestricted apps" list), then the fallback
+  `settings put|get global data_saver_mode enabled|disabled`. `source` says which one answered;
+  whether the fallback key drives anything on a given ROM is what `network probe` measures.
+- `cmd_error` is present when the policy service failed or ignored the write and the fallback had to
+  answer — that is the explanation, not an error.
+- `enabled` is **omitted** when neither backend can be read: "unknown" is not "off".
+- The read path is cached for **60 s** (`state/network-data-saver.json`); a write drops the cache.
+- The write is verified by a cold read-back (a `cmd netpolicy set` exit code is not evidence).
+  `mismatch: true` means the ROM kept its own value.
+- `before` is omitted when the previous state could not be read. A real transition emits
+  `network_data_saver_changed`; a no-op write emits nothing.
+
 #### History and events
 
 `network` samples every **300 s** into `history/network.jsonl`:
@@ -1859,6 +1884,7 @@ anyway. Present only when `caps` reports the `dns` feature (a `settings` binary 
 |---|---|---|---|---|---|
 | `network` | `network_link_changed` | notice | the default route or the link kind changed | `link_before`, `link_after`, `iface_before`, `iface_after` | `network.link`, 30 s |
 | `network` | `network_dns_changed` | notice | the Private DNS mode or hostname changed | `mode_before`, `mode_after`, `hostname_before`, `hostname_after` | `network.dns`, 30 s |
+| `network` | `network_data_saver_changed` | info | the Data Saver switch moved | `enabled_before`, `enabled_after`, `source` | `network.data_saver`, 30 s |
 
 The comparison is against the **stored** baseline, so a daemon restart neither swallows a change nor
 repeats one. The first sample after an install only records the baseline: learning the current link
@@ -1878,14 +1904,13 @@ on reboot, so they must be replayed by `apply-boot` and repaired by the daemon's
 DNS and Data Saver will stay **verbs**, because Android already persists them — the same reasoning
 that makes the display items `persist: false` (§3.27).
 
-Verbs reserved for later phases: `network connections`, `network data-saver` /
-`network data-saver set`, `network apps`, `network firewall status|off|resync`.
-Features reserved: `data_saver`, `apps`, `firewall`, `tcp_tuning`. Events reserved:
-`network_data_saver_changed`, `network_firewall_applied`, `network_firewall_failed`,
+Verbs reserved for later phases: `network connections`, `network apps`,
+`network firewall status|off|resync`. Features reserved: `apps`, `firewall`, `tcp_tuning`.
+Events reserved: `network_firewall_applied`, `network_firewall_failed`,
 `network_firewall_disabled`.
 
-`caps` features shipping today: `interfaces`, `counters`, `link`, `sockets`, `dns`. The module is
-`supported` when `/sys/class/net` or `/proc/net/dev` is readable.
+`caps` features shipping today: `interfaces`, `counters`, `link`, `sockets`, `dns`, `data_saver`.
+The module is `supported` when `/sys/class/net` or `/proc/net/dev` is readable.
 
 ## 4. Generated client types
 

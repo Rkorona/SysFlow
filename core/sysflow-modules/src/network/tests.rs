@@ -161,6 +161,15 @@ fn probe_reports_the_sources_it_found() {
 }
 
 #[test]
+fn probe_only_advertises_data_saver_when_a_backend_exists() {
+    let (root, module) = fixture("probe-saver");
+    assert!(module.probe().features.iter().any(|f| f == "data_saver"));
+    std::fs::remove_file(root.join("system/bin/cmd")).unwrap();
+    std::fs::remove_file(root.join("system/bin/settings")).unwrap();
+    assert!(!module.probe().features.iter().any(|f| f == "data_saver"));
+}
+
+#[test]
 fn probe_only_advertises_dns_when_settings_exists() {
     let (root, module) = fixture("probe-no-settings");
     assert!(module.probe().features.iter().any(|f| f == "dns"));
@@ -752,4 +761,230 @@ fn dns_emits_one_event_only_when_the_mode_actually_changes() {
     )
     .unwrap();
     assert_eq!(dns_events(&journal).len(), 1);
+}
+
+// ---- data saver (P2 step 5) --------------------------------------------------------------------
+
+/// `cmd netpolicy` + `settings` stub. `restrict` is what the policy manager answers; `fail_set`,
+/// `ignore_set` and `ignore_settings` inject the ways a ROM can misbehave.
+struct SaverRunner {
+    calls: RefCell<Vec<Vec<String>>>,
+    restrict: RefCell<bool>,
+    fail_set: bool,
+    ignore_set: bool,
+    ignore_settings: bool,
+    setting: RefCell<Option<String>>,
+}
+
+impl SaverRunner {
+    fn new(restrict: bool) -> Self {
+        SaverRunner {
+            calls: RefCell::new(Vec::new()),
+            restrict: RefCell::new(restrict),
+            fail_set: false,
+            ignore_set: false,
+            ignore_settings: false,
+            setting: RefCell::new(None),
+        }
+    }
+
+    fn failing_set() -> Self {
+        SaverRunner {
+            fail_set: true,
+            ..SaverRunner::new(false)
+        }
+    }
+
+    fn ignoring_set() -> Self {
+        SaverRunner {
+            ignore_set: true,
+            ..SaverRunner::new(false)
+        }
+    }
+
+    fn run(
+        &self,
+        exe: &str,
+        args: &[&str],
+        _timeout: Duration,
+    ) -> std::result::Result<String, Error> {
+        let mut call = vec![exe.to_string()];
+        call.extend(args.iter().map(|arg| arg.to_string()));
+        self.calls.borrow_mut().push(call);
+        match args {
+            ["netpolicy", "get", "restrict-background"] => {
+                Ok(format!("Restrict background: {}\n", self.restrict.borrow()))
+            }
+            ["netpolicy", "set", "restrict-background", value] => {
+                if self.fail_set {
+                    return Err(Error::io("cmd netpolicy set failed: exit 1"));
+                }
+                if !self.ignore_set {
+                    *self.restrict.borrow_mut() = *value == "true";
+                }
+                Ok(String::new())
+            }
+            ["get", "global", key] if *key == data_saver::KEY_DATA_SAVER => Ok(self
+                .setting
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| "null".to_string())),
+            ["put", "global", key, value] if *key == data_saver::KEY_DATA_SAVER => {
+                if !self.ignore_settings {
+                    *self.setting.borrow_mut() = Some(value.to_string());
+                }
+                Ok(String::new())
+            }
+            _ => Err(Error::io(format!("unexpected: {args:?}"))),
+        }
+    }
+
+    fn runner(
+        &self,
+    ) -> impl Fn(&str, &[&str], Duration) -> std::result::Result<String, Error> + '_ {
+        move |exe, args, timeout| self.run(exe, args, timeout)
+    }
+
+    fn verbs(&self) -> Vec<String> {
+        self.calls
+            .borrow()
+            .iter()
+            .map(|call| call[1..].join(" "))
+            .collect()
+    }
+}
+
+/// A root with `cmd` and `settings`; `with_cmd(false)` drops `cmd netpolicy` from the picture.
+fn saver_root(name: &str, with_cmd: bool) -> (PathBuf, NetworkModule) {
+    let (root, module) = fixture(name);
+    if !with_cmd {
+        std::fs::remove_file(root.join("system/bin/cmd")).unwrap();
+    }
+    (root, module)
+}
+
+#[test]
+fn data_saver_reads_the_policy_manager_first() {
+    let (_root, module) = saver_root("saver-get", true);
+    let runner = SaverRunner::new(true);
+    let value = data_saver::run(&module.fs, None, &runner.runner()).unwrap();
+    assert_eq!(value["enabled"], json!(true));
+    assert_eq!(value["source"], json!("cmd netpolicy"));
+    assert_eq!(value["cached"], json!(false));
+}
+
+#[test]
+fn data_saver_falls_back_to_the_settings_key() {
+    let (_root, module) = saver_root("saver-settings", false);
+    let runner = SaverRunner::new(true);
+    *runner.setting.borrow_mut() = Some("enabled".to_string());
+    let value = data_saver::run(&module.fs, None, &runner.runner()).unwrap();
+    assert_eq!(value["enabled"], json!(true));
+    assert_eq!(value["source"], json!("settings"));
+}
+
+#[test]
+fn data_saver_treats_a_missing_key_as_off() {
+    let (_root, module) = saver_root("saver-unset", false);
+    let runner = SaverRunner::new(true);
+    let value = data_saver::run(&module.fs, None, &runner.runner()).unwrap();
+    assert_eq!(value["enabled"], json!(false));
+}
+
+#[test]
+fn data_saver_set_verifies_with_a_cold_read() {
+    let (_root, module) = saver_root("saver-set", true);
+    let runner = SaverRunner::new(true);
+    let value = data_saver::set(&module.fs, None, None, &runner.runner(), false).unwrap();
+    assert_eq!(value["enabled"], json!(false));
+    assert_eq!(value["before"], json!(true));
+    assert_eq!(value["source"], json!("cmd netpolicy"));
+    assert!(value.get("mismatch").is_none());
+    assert_eq!(
+        runner.verbs(),
+        vec![
+            "netpolicy get restrict-background",
+            "netpolicy set restrict-background false",
+            "netpolicy get restrict-background",
+        ]
+    );
+}
+
+#[test]
+fn data_saver_set_falls_back_when_the_policy_manager_ignores_it() {
+    let (_root, module) = saver_root("saver-fallback", true);
+    let runner = SaverRunner::ignoring_set();
+    let value = data_saver::set(&module.fs, None, None, &runner.runner(), true).unwrap();
+    assert_eq!(value["enabled"], json!(true), "{value}");
+    assert_eq!(value["source"], json!("settings"));
+    assert!(value.get("cmd_error").is_some(), "{value}");
+}
+
+#[test]
+fn data_saver_set_reports_a_mismatch_when_both_backends_ignore_it() {
+    let (_root, module) = saver_root("saver-mismatch", true);
+    let mut runner = SaverRunner::ignoring_set();
+    runner.ignore_settings = true;
+    let value = data_saver::set(&module.fs, None, None, &runner.runner(), true).unwrap();
+    assert_eq!(value["enabled"], json!(false));
+    assert_eq!(value["mismatch"], json!(true));
+}
+
+#[test]
+fn data_saver_set_survives_a_failing_policy_manager() {
+    let (_root, module) = saver_root("saver-fail", true);
+    let runner = SaverRunner::failing_set();
+    let value = data_saver::set(&module.fs, None, None, &runner.runner(), true).unwrap();
+    assert_eq!(value["source"], json!("settings"));
+    assert_eq!(value["enabled"], json!(true));
+}
+
+#[test]
+fn data_saver_get_answers_the_second_call_from_the_cache() {
+    let (root, module) = saver_root("saver-cache", true);
+    let state = root.join("state");
+    let runner = SaverRunner::new(true);
+    let run = runner.runner();
+    data_saver::run(&module.fs, Some(&state), &run).unwrap();
+    let forks = runner.verbs().len();
+    let second = data_saver::run(&module.fs, Some(&state), &run).unwrap();
+    assert_eq!(second["cached"], json!(true));
+    assert_eq!(runner.verbs().len(), forks, "a cached read must not fork");
+}
+
+#[test]
+fn data_saver_emits_one_event_only_when_the_switch_changes() {
+    let (root, module) = saver_root("saver-events", true);
+    let journal = EventStore::new(&root);
+    let runner = SaverRunner::new(true);
+    let run = runner.runner();
+
+    data_saver::set(&module.fs, None, Some(&journal), &run, false).unwrap();
+    let events: Vec<_> = journal
+        .list(EventFilter {
+            limit: 20,
+            ascending: true,
+            module: Some("network"),
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.event_type == "network_data_saver_changed")
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+
+    // Already off: the write is a no-op and must not be repeated as an event.
+    data_saver::set(&module.fs, None, Some(&journal), &run, false).unwrap();
+    let events: Vec<_> = journal
+        .list(EventFilter {
+            limit: 20,
+            ascending: true,
+            module: Some("network"),
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.event_type == "network_data_saver_changed")
+        .collect();
+    assert_eq!(events.len(), 1);
 }

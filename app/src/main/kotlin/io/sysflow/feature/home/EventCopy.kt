@@ -82,6 +82,7 @@ private val eventLabels = mapOf(
     "display_brightness_mode_changed" to "自动亮度已变更",
     "network_link_changed" to "网络连接已切换",
     "network_dns_changed" to "私有 DNS 已变更",
+    "network_data_saver_changed" to "Data Saver 已变更",
     "settings_applied" to "设置已更新",
     "settings_partially_applied" to "设置部分生效",
     "settings_apply_failed" to "设置写入失败",
@@ -272,6 +273,11 @@ fun activityDetail(event: SystemEventEntity): String {
             val host = meta.string("hostname_after")
             if (host != null) "$before → $after（$host）" else "$before → $after"
         }
+        "network_data_saver_changed" -> {
+            val before = meta.boolean("enabled_before")?.let(::onOff) ?: "未知"
+            val after = meta.boolean("enabled_after")?.let(::onOff) ?: "未知"
+            "$before → $after"
+        }
         "process_action" -> processActionDetail(meta, event.message)
         else -> event.message
     }
@@ -354,6 +360,9 @@ private fun parseMetadata(metadataJson: String): JsonObject {
 private fun JsonObject.string(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
+private fun JsonObject.boolean(key: String): Boolean? =
+    (this[key] as? JsonPrimitive)?.booleanOrNull
+
 private fun JsonObject.number(key: String): Double? =
     (this[key] as? JsonPrimitive)?.doubleOrNull
 
@@ -384,6 +393,8 @@ private fun psiDetail(meta: JsonObject): String {
  * Chinese name for a `network.link` value (protocol §3.29). Unknown values are shown as-is
  * instead of being hidden: a value the app does not know is a fact worth seeing.
  */
+private fun onOff(value: Boolean): String = if (value) "开启" else "关闭"
+
 internal fun dnsModeName(mode: String?): String = when (mode) {
     "off" -> "关闭"
     "opportunistic" -> "自动（机会式）"

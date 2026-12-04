@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +77,7 @@ fun NetworkScreen(modifier: Modifier = Modifier) {
     ) {
         item { LinkCard(state) }
         item { DnsSection(state, viewModel) }
+        item { DataSaverSection(state, viewModel) }
         item { TrafficCard(state) }
         item { InterfacesSection(state) }
         item { HistorySection(state, viewModel) }
@@ -196,6 +198,53 @@ private fun DnsSection(state: NetworkViewModel.UiState, viewModel: NetworkViewMo
                 }
                 Text(
                     "由系统 settings 保存，SysFlow 不重放；模块侧 60 秒缓存。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Data Saver. Hidden when neither backend exists (no `cmd` and no `settings`), so a ROM without the
+ * source degrades by hiding the switch instead of offering one that cannot work.
+ */
+@Composable
+private fun DataSaverSection(state: NetworkViewModel.UiState, viewModel: NetworkViewModel) {
+    val saver = state.dataSaver ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("Data Saver")
+        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("限制后台流量", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            dataSaverSourceLabel(saver.source),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = saver.enabled == true,
+                        onCheckedChange = viewModel::setDataSaver,
+                        enabled = saver.enabled != null && !state.dataSaverBusy,
+                    )
+                }
+                if (saver.mismatch) {
+                    Text(
+                        "系统未接受该设置，当前值仍是 ${if (saver.enabled == true) "开启" else "关闭"}。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text(
+                    "开启后系统会限制后台应用的移动数据；白名单由系统管理，SysFlow 不改动它。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

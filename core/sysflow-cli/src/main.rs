@@ -9,6 +9,7 @@ mod display_probe;
 mod mem_apps;
 mod mem_breakdown;
 mod mem_probe;
+mod network_data_saver;
 mod network_dns;
 mod network_interfaces;
 mod network_probe;
@@ -352,6 +353,9 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         // Private DNS (P2 Step 4): a two-key settings transaction with a cold read-back, so a
         // verb rather than a snapshot item.
         "dns" if module == "network" => network_dns::run(reg, rest),
+        // Data Saver (P2 Step 5): `cmd netpolicy` first, the settings key as fallback, always
+        // verified by a cold read-back.
+        "data-saver" if module == "network" => network_data_saver::run(reg, rest),
         "probe" if module == "network" => network_probe::run(reg),
         "health" if module == "battery" => battery_health::run(reg, rest.contains(&"--refresh")),
         "apps" if module == "battery" => {

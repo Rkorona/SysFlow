@@ -61,6 +61,32 @@ class NetworkModelsTest {
     }
 
     @Test
+    fun dataSaverParsesTheSwitchAndItsBackend() {
+        val state = dataSaverState(
+            json("""{"enabled":true,"source":"cmd netpolicy","before":false,"ms":90}"""),
+        )
+        assertEquals(true, state.enabled)
+        assertEquals("cmd netpolicy", state.source)
+        assertFalse(state.mismatch)
+        assertEquals("系统策略", dataSaverSourceLabel(state.source))
+    }
+
+    @Test
+    fun anUnreadableDataSaverIsUnknownNotOff() {
+        val state = dataSaverState(json("""{"cached":false}"""))
+        assertNull(state.enabled)
+        assertEquals("未知来源", dataSaverSourceLabel(state.source))
+    }
+
+    @Test
+    fun theSettingsFallbackIsLabelledAsSuch() {
+        val state = dataSaverState(json("""{"enabled":false,"source":"settings","mismatch":true}"""))
+        assertEquals(false, state.enabled)
+        assertEquals("系统设置（回退）", dataSaverSourceLabel(state.source))
+        assertTrue(state.mismatch)
+    }
+
+    @Test
     fun modeLabelsCoverTheThreeModes() {
         assertEquals("关闭", dnsModeLabel("off"))
         assertEquals("自动（机会式）", dnsModeLabel("opportunistic"))

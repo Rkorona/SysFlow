@@ -4,13 +4,15 @@ Implementation: `core/sysflow-modules/src/network/` (`mod.rs`, `counters.rs`, `r
 `tcpsock.rs`, `history.rs`, `dns.rs`, `probe.rs`, `tests.rs`). Protocol: `docs/protocol.md` §3.29.
 Plan and delivery phases: `docs/network-module-plan.md`.
 
-> **Status: phase 1 (telemetry) implemented 2026-11-30; phase 2 step 4 (`network dns`) implemented
-> 2026-12-03. Host-tested (52 network unit tests); the device matrix is still pending.**
+> **Status: phase 1 (telemetry) implemented 2026-11-30; phase 2 steps 4–5 (`network dns`,
+> `network data-saver`) implemented 2026-12-03. Host-tested (62 network unit tests); the device
+> matrix is still pending.**
 > The read-only items, `network interfaces`, the hidden `network probe`, history and the
 > link-change event ship, plus the Private DNS verb (read + transactional two-key write, 60 s
-> cache, `mismatch` on a ROM that ignores it, `network_dns_changed` event). The rest of phase 2
-> (Data Saver, per-UID traffic, connection list) and phase 3 (the per-app firewall) are designed and
-> **not** implemented.
+> cache, `mismatch` on a ROM that ignores it, `network_dns_changed` event) and the Data Saver verb
+> (`cmd netpolicy` first, the `data_saver_mode` settings fallback second, cold read-back,
+> `network_data_saver_changed`). The rest of phase 2 (per-UID traffic, connection list) and phase 3
+> (the per-app firewall) are designed and **not** implemented.
 >
 > The "Device findings" section is deliberately empty: it is filled from one `network probe` run on
 > the reference device (Step 1 of the plan). Everything else below is either code-verified or marked
@@ -28,16 +30,16 @@ Plan and delivery phases: `docs/network-module-plan.md`.
 | piece | state |
 |---|---|
 | `network` module registered, `caps` entry | yes: supported when `/sys/class/net` or `/proc/net/dev` is readable |
-| `caps` features | `interfaces`, `counters`, `link`, `sockets`, `dns` (each only with its source) |
+| `caps` features | `interfaces`, `counters`, `link`, `sockets`, `dns`, `data_saver` (each only with its source) |
 | items | readonly: `network.rx_kb`, `network.tx_kb`, `network.link`, `network.default_iface`, `network.tcp_established` |
 | `in_snapshot()` | `true`: three file reads, no fork |
-| verbs | `network interfaces`, `network dns` (+ `network dns set`), `network probe` (hidden) |
+| verbs | `network interfaces`, `network dns` (+ `set`), `network data-saver` (+ `set on|off`), `network probe` (hidden) |
 | writable items | **none**: `set` is refused by the schema (`read-only`); Private DNS is a verb |
 | `config.json` | never written; no drift, no boot replay, no persisted settings |
-| module state | `state/network.json` (history baseline + last seen link), `state/network-dns.json` (60 s DNS cache) |
+| module state | `state/network.json` (history baseline + last seen link), `state/network-dns.json` and `state/network-data-saver.json` (60 s verb caches) |
 | history | `history/network.jsonl` every 300 s (`rx_kb`, `tx_kb`, `tcp_established`) |
-| events | `network_link_changed`, `network_dns_changed` (category `network`, notice) |
-| APK | 网络 page: link + interfaces + counters + a 24 h traffic curve + a Private DNS card (mode chips, hostname field, mismatch note) |
+| events | `network_link_changed`, `network_dns_changed` (notice), `network_data_saver_changed` (info) |
+| APK | 网络 page: link + interfaces + counters + a 24 h traffic curve + a Private DNS card (mode chips, hostname field) + a Data Saver switch (backend label, mismatch note) |
 
 ## Data sources
 
@@ -53,7 +55,8 @@ whether that phase is feasible on a given ROM.
 | addresses | `ip -o addr show` (toybox) | `/proc/net/if_inet6` (IPv6 only) | no addresses for that interface |
 | established sockets | `/proc/net/tcp`, `/proc/net/tcp6` (state `01`) | - | item omitted |
 | Private DNS | `settings get/put global private_dns_mode`, `... private_dns_specifier` | - | verb returns `unsupported`; `dns` feature absent |
-| _P2/P3 remaining (probe only)_ | `cmd netpolicy`, `cmd wifi status`, `dumpsys netstats`, `iptables`/`ip6tables`/`nft` | see plan §3 | the probe's `notes` records it |
+| Data Saver | `cmd netpolicy get|set restrict-background` | `settings get|put global data_saver_mode` | verb returns `unsupported`; `data_saver` feature absent |
+| _P2/P3 remaining (probe only)_ | `cmd wifi status`, `dumpsys netstats`, `iptables`/`ip6tables`/`nft` | see plan §3 | the probe's `notes` records it |
 
 ## Rules fixed now
 

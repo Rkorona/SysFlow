@@ -236,14 +236,17 @@ not exist on the measured ROM. Measurements and the full path matrix: [docs/modu
 `core/sysflow-modules/src/network/` ships phase 1 telemetry — five read-only items
 (`network.rx_kb`/`tx_kb`, `network.link`, `network.default_iface`, `network.tcp_established`), the
 `network interfaces` verb, a 5-minute history and the link-change event — plus phase 2 step 4,
-`network dns`. The APK has a 网络 page with a Private DNS card (mode chips, hostname field, a
-`mismatch` note when the ROM keeps its own value).
+`network dns` and `network data-saver`. The APK has a 网络 page with a Private DNS card (mode chips,
+hostname field) and a Data Saver switch, both showing a `mismatch` note when the ROM keeps its own
+value.
 
 ```sh
 sysflow network get                     # counters, link, default iface, established sockets
 sysflow network interfaces              # address list (one `ip` fork, never cached)
 sysflow network dns                     # Private DNS mode + hostname (60 s cache)
 sysflow network dns set --mode hostname --hostname dns.example.com
+sysflow network data-saver            # on/off + which backend answered
+sysflow network data-saver set on
 sysflow network probe --pretty           # hidden diagnostics: settings / cmd / dumpsys / iptables probe
 ```
 
@@ -251,8 +254,9 @@ Everything in `snapshot` is a file read (`/proc/net/dev`, `/proc/net/route`, `/p
 `/sys/class/net`), so the 2 s poll forks nothing. Private DNS is a verb because Android persists it:
 the write is a two-key transaction (specifier first, then mode, rolled back if the mode write fails),
 verified by a cold read-back that reports `mismatch: true` when the ROM ignores the change. Data
-Saver, the per-UID traffic ranking, the connection list and the per-app firewall are still design
-only. Design and phases: [docs/network-module-plan.md](docs/network-module-plan.md); device notes:
+Saver uses `cmd netpolicy` first and the `data_saver_mode` settings key as a fallback, and says which
+one answered. The per-UID traffic ranking, the connection list and the per-app firewall are still
+design only. Design and phases: [docs/network-module-plan.md](docs/network-module-plan.md); device notes:
 [docs/modules/network.md](docs/modules/network.md).
 
 ## Adaptive control and enforcement

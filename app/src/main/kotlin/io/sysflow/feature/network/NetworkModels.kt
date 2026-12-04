@@ -106,6 +106,31 @@ internal fun dnsState(payload: JsonObject): DnsState = DnsState(
     mismatch = payload["mismatch"]?.jsonPrimitive?.booleanOrNull == true,
 )
 
+/**
+ * `network data-saver`.
+ *
+ * `enabled` is null when neither backend could be read — "unknown" must not render as off.
+ */
+data class DataSaverState(
+    val enabled: Boolean? = null,
+    val source: String? = null,
+    val mismatch: Boolean = false,
+)
+
+internal fun dataSaverState(payload: JsonObject): DataSaverState = DataSaverState(
+    enabled = payload["enabled"]?.jsonPrimitive?.booleanOrNull,
+    source = payload["source"]?.jsonPrimitive?.contentOrNull,
+    mismatch = payload["mismatch"]?.jsonPrimitive?.booleanOrNull == true,
+)
+
+/** Which backend answered, in words a user can act on. */
+internal fun dataSaverSourceLabel(source: String?): String = when (source) {
+    "cmd netpolicy" -> "系统策略"
+    "settings" -> "系统设置（回退）"
+    null -> "未知来源"
+    else -> source
+}
+
 /** Chinese name for a Private DNS mode; unknown values are shown as-is. */
 internal fun dnsModeLabel(mode: String?): String = when (mode) {
     "off" -> "关闭"

@@ -33,6 +33,9 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
         /** Null when the verb is unavailable (no `settings` binary), which hides the DNS card. */
         val dns: DnsState? = null,
         val dnsBusy: Boolean = false,
+        /** Null when neither Data Saver backend exists, which hides the switch. */
+        val dataSaver: DataSaverState? = null,
+        val dataSaverBusy: Boolean = false,
         val error: String? = null,
     )
 
@@ -52,11 +55,13 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                 val interfaces = runCatching { client.networkInterfaces() }.getOrNull()
                 // Private DNS is a verb with its own cache; no `settings` on the ROM means no card.
                 val dns = runCatching { dnsState(client.networkDns()) }.getOrNull()
+                val dataSaver = runCatching { dataSaverState(client.networkDataSaver()) }.getOrNull()
                 NetworkRefresh(
                     values = values,
                     interfaces = interfaces,
                     interfacesMs = interfaces?.get("elapsed_ms")?.toString(),
                     dns = dns,
+                    dataSaver = dataSaver,
                 )
             }.onSuccess { refreshed ->
                 _state.update {
@@ -66,6 +71,7 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                         interfaces = refreshed.interfaces?.let(::networkInterfaceList) ?: it.interfaces,
                         interfacesMs = refreshed.interfacesMs?.toLongOrNull() ?: it.interfacesMs,
                         dns = refreshed.dns ?: it.dns,
+                        dataSaver = refreshed.dataSaver ?: it.dataSaver,
                         error = null,
                     )
                 }
@@ -125,6 +131,35 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
         }
     }
 
+    /**
+     * Flip Data Saver. The switch only reflects the module's answer: a ROM that ignored the write
+     * comes back with `mismatch: true` and the old value.
+     */
+    fun setDataSaver(on: Boolean) {
+        if (_state.value.dataSaverBusy) return
+        _state.update { it.copy(dataSaverBusy = true, error = null) }
+        viewModelScope.launch {
+            runCatching { dataSaverState(client.networkDataSaverSet(on)) }
+                .onSuccess { applied ->
+                    _state.update {
+                        it.copy(
+                            dataSaverBusy = false,
+                            dataSaver = (it.dataSaver ?: applied).copy(
+                                enabled = applied.enabled,
+                                source = applied.source,
+                                mismatch = applied.mismatch,
+                            ),
+                        )
+                    }
+                }
+                .onFailure { cause ->
+                    _state.update {
+                        it.copy(dataSaverBusy = false, error = cause.message ?: "Data Saver 设置失败")
+                    }
+                }
+        }
+    }
+
     fun dismissError() {
         _state.update { it.copy(error = null) }
     }
@@ -136,4 +171,5 @@ private data class NetworkRefresh(
     val interfaces: JsonObject?,
     val interfacesMs: String?,
     val dns: DnsState?,
+    val dataSaver: DataSaverState?,
 )

@@ -380,6 +380,25 @@ class SysFlowClient(private val root: RootExecutor) {
         parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
     }
 
+    /**
+     * Data Saver state (protocol §3.29). A verb: the framework owns `restrict-background`, so
+     * SysFlow never replays it. `source` says whether `cmd netpolicy` or the settings fallback
+     * answered, which is what a ROM with a broken policy service needs in order to explain itself.
+     */
+    suspend fun networkDataSaver(): JsonObject =
+        parseEnvelope<JsonObject>(run("network", "data-saver")).jsonObject
+
+    /** Flip Data Saver; the module verifies with a cold read and answers `mismatch` when ignored. */
+    suspend fun networkDataSaverSet(on: Boolean): JsonObject = writeMutex.withLock {
+        val args = buildList {
+            add("network")
+            add("data-saver")
+            add("set")
+            add(if (on) "on" else "off")
+        }
+        parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
     suspend fun set(module: String, payload: JsonObject, persist: Boolean): ApplyResult =
         writeMutex.withLock {
             val args = buildList {

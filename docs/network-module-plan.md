@@ -364,10 +364,16 @@ netd 在网络切换、VPN 起停、防火墙策略变更时会重建自己的�
 > APK 网络页新增「私有 DNS」卡（模式 chips + 主机名输入 + mismatch 提示），6 条模型单测。
 > 10 条 DNS 单测 + caps 门控单测；真机待办：确认 `settings get global private_dns_mode` 在本 ROM
 > 的默认值（`null` 还是 `opportunistic`）并回填 `docs/modules/network.md`。
-> Step 5（Data Saver）与 Step 6（apps/connections）未开始。
+> Step 6（apps/connections）未开始。
 
 - **Step 4** `network dns` 读写（事务 + 复核 + 缓存）。
 - **Step 5** `network data-saver` 读写（netpolicy 优先、settings 回退、复核）。
+  **交付记录（2026-12-03）**：`data_saver.rs` 已落地——`cmd netpolicy get|set restrict-background`
+  优先、`settings data_saver_mode` 回退，写后冷读回复核（`mismatch`）、60 s 缓存、`data_saver`
+  caps feature、`network_data_saver_changed` 事件、CLI `network data-saver [set on|off]`，APK 网络页
+  增加 Data Saver 开关卡（显示后端与 mismatch）。9 条单测 + 3 条模型单测 + 1 条 caps 门控用例。
+  真机待办：确认本 ROM 的 `cmd netpolicy` 输出格式与 `data_saver_mode` 是否真正生效（`network probe`
+  已能报告两者）。
 - **Step 6** `network apps`（netstats 解析 + 60 s 缓存 + 排行页）与 `network connections`（inode 反查 + 预算）。
 
 ### P3 防火墙（Step 7–9，约 5.5 人日）

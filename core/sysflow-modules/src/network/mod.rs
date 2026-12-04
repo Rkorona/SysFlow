@@ -17,6 +17,7 @@
 //! module-private state, not a setting.
 
 pub mod counters;
+pub mod data_saver;
 pub mod dns;
 pub mod history;
 pub mod ifaces;
@@ -280,6 +281,12 @@ impl Module for NetworkModule {
         // Private DNS needs `settings` (P2 Step 4). `stat` only: `caps` must not fork.
         if binary(&self.fs, dns::SETTINGS_BINARIES).is_some() {
             features.push("dns");
+        }
+        // Data Saver has two backends (P2 Step 5): `cmd netpolicy`, or the settings fallback.
+        if binary(&self.fs, data_saver::CMD_BINARIES).is_some()
+            || binary(&self.fs, data_saver::SETTINGS_BINARIES).is_some()
+        {
+            features.push("data_saver");
         }
         Caps::supported(&features)
     }
