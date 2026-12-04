@@ -21,6 +21,7 @@ pub mod counters;
 pub mod data_saver;
 pub mod dns;
 pub mod firewall;
+pub mod firewall_exec;
 pub mod history;
 pub mod ifaces;
 pub mod probe;
@@ -37,7 +38,7 @@ use sysflow_core::command;
 use sysflow_core::error::{Error, Result};
 use sysflow_core::event::EventStore;
 use sysflow_core::module::{ApplyResult, Caps, Module, Sample};
-use sysflow_core::schema::{ItemType, Risk, Schema, SchemaItem};
+use sysflow_core::schema::{ItemType, Risk, Schema, SchemaItem, Scope};
 use sysflow_core::sysfs::Sysfs;
 
 /// Device paths the module reads.
@@ -57,11 +58,17 @@ pub const LINK: &str = "network.link";
 pub const DEFAULT_IFACE: &str = "network.default_iface";
 pub const TCP_ESTABLISHED: &str = "network.tcp_established";
 
+/// Firewall items (P3). All `persist: true` because iptables rules disappear on reboot.
+pub const FIREWALL_ENABLED: &str = "network.firewall.enabled";
+pub const FIREWALL_BLOCK_WIFI: &str = "network.firewall.block_wifi";
+pub const FIREWALL_BLOCK_MOBILE: &str = "network.firewall.block_mobile";
+
 /// Candidate locations of the `ip` helper (a toybox symlink on AOSP).
 pub const IP_BINARIES: &[&str] = &["/system/bin/ip", "/system/xbin/ip", "/system/bin/toybox"];
 
 /// `ip -o addr show` is the only fork `network interfaces` performs.
 const IP_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const IPTABLES_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// One external command: (resolved executable, argv, timeout) -> stdout.
 pub type CommandRunner<'a> = dyn Fn(&str, &[&str], Duration) -> Result<String> + 'a;
@@ -121,7 +128,19 @@ impl NetworkModule {
     }
 
     /// Read the read-only items, optionally a subset.
+    ///
+    /// Firewall items (`network.firewall.*`) require forking `iptables -S`, so they are ONLY
+    /// queried when `keys` explicitly names one of them — `snapshot()` (`collect(None)`) stays
+    /// fork-free.
     pub fn collect_with(&self, keys: Option<&[String]>) -> Result<Value> {
+        self.collect_with_runner(keys, &command_runner)
+    }
+
+    pub fn collect_with_runner(
+        &self,
+        keys: Option<&[String]>,
+        run: &CommandRunner<'_>,
+    ) -> Result<Value> {
         let mut out = Map::new();
 
         if let Some(totals) = counters::totals(&self.fs) {
@@ -140,9 +159,134 @@ impl NetworkModule {
 
         if let Some(keys) = keys {
             out.retain(|key, _| keys.iter().any(|wanted| wanted == key));
+            let fw_items = firewall_exec::collect_firewall_items(
+                &self.fs,
+                self.state_dir.as_deref(),
+                run,
+                keys,
+            )?;
+            out.extend(fw_items);
         }
         Ok(Value::Object(out))
     }
+
+    /// Apply `network.firewall.*` settings with an injected command runner (for host tests).
+    pub fn apply_with(
+        &self,
+        req: &Map<String, Value>,
+        run: &CommandRunner<'_>,
+    ) -> Result<ApplyResult> {
+        let mut desired = firewall_exec::load_state(self.state_dir.as_deref());
+
+        let mut touched_fw = false;
+        if let Some(value) = req.get(FIREWALL_ENABLED) {
+            desired.enabled = value.as_bool().ok_or_else(|| {
+                Error::invalid_arg(format!("{FIREWALL_ENABLED}: expected true/false"))
+            })?;
+            touched_fw = true;
+        }
+        if let Some(value) = req.get(FIREWALL_BLOCK_WIFI) {
+            merge_bool_map(value, FIREWALL_BLOCK_WIFI, &mut desired.block_wifi)?;
+            touched_fw = true;
+        }
+        if let Some(value) = req.get(FIREWALL_BLOCK_MOBILE) {
+            merge_bool_map(value, FIREWALL_BLOCK_MOBILE, &mut desired.block_mobile)?;
+            touched_fw = true;
+        }
+
+        if !touched_fw {
+            return Err(Error::invalid_arg(
+                "network has no writable items other than network.firewall.*",
+            ));
+        }
+
+        firewall_exec::sync_with(
+            &self.fs,
+            self.state_dir.as_deref(),
+            self.events.as_ref(),
+            run,
+            &desired,
+        )?;
+
+        let keys: Vec<String> = req.keys().cloned().collect();
+        let readback =
+            firewall_exec::collect_firewall_items(&self.fs, self.state_dir.as_deref(), run, &keys)?;
+        Ok(ApplyResult::from_readback(req, readback))
+    }
+
+    /// Drift check with an injected command runner (for host tests).
+    pub fn drift_with(
+        &self,
+        settings: &Map<String, Value>,
+        run: &CommandRunner<'_>,
+    ) -> Result<Vec<String>> {
+        let enabled = settings
+            .get(FIREWALL_ENABLED)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let mut block_wifi = BTreeMap::new();
+        let mut block_mobile = BTreeMap::new();
+        if let Some(Value::Object(map)) = settings.get(FIREWALL_BLOCK_WIFI) {
+            for (k, v) in map {
+                if let Some(b) = v.as_bool() {
+                    block_wifi.insert(k.clone(), b);
+                }
+            }
+        }
+        if let Some(Value::Object(map)) = settings.get(FIREWALL_BLOCK_MOBILE) {
+            for (k, v) in map {
+                if let Some(b) = v.as_bool() {
+                    block_mobile.insert(k.clone(), b);
+                }
+            }
+        }
+
+        let fw_keys: Vec<String> = settings
+            .keys()
+            .filter(|k| k.starts_with("network.firewall."))
+            .cloned()
+            .collect();
+        if fw_keys.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if firewall_exec::has_drifted(
+            &self.fs,
+            self.state_dir.as_deref(),
+            enabled,
+            &block_wifi,
+            &block_mobile,
+            run,
+        ) {
+            Ok(fw_keys)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+}
+
+fn merge_bool_map(value: &Value, item: &str, target: &mut BTreeMap<String, bool>) -> Result<()> {
+    let Value::Object(entries) = value else {
+        return Err(Error::invalid_arg(format!(
+            "{item}: expected an object keyed by package"
+        )));
+    };
+    for (pkg, v) in entries {
+        let on = v
+            .as_bool()
+            .ok_or_else(|| Error::invalid_arg(format!("{item}.{pkg}: expected true/false")))?;
+        if !firewall::is_package_name(pkg) {
+            return Err(Error::invalid_arg(format!(
+                "{item}: invalid package name: {pkg:?}"
+            )));
+        }
+        if on {
+            target.insert(pkg.clone(), true);
+        } else {
+            target.remove(pkg);
+        }
+    }
+    Ok(())
 }
 
 /// Build the `network interfaces` payload from a sysfs root and a command runner.
@@ -317,6 +461,10 @@ impl Module for NetworkModule {
         {
             features.push("data_saver");
         }
+        // Firewall requires `iptables` (P3). `stat` only: `caps` must not fork.
+        if firewall_exec::has_iptables(&self.fs) {
+            features.push("firewall");
+        }
         Caps::supported(&features)
     }
 
@@ -344,6 +492,25 @@ impl Module for NetworkModule {
             if has("sockets") {
                 items.push(SchemaItem::new(TCP_ESTABLISHED, ItemType::Readonly).risk(Risk::Low));
             }
+            if has("firewall") {
+                items.push(
+                    SchemaItem::new(FIREWALL_ENABLED, ItemType::Bool)
+                        .risk(Risk::High)
+                        .persist(true),
+                );
+                items.push(
+                    SchemaItem::new(FIREWALL_BLOCK_WIFI, ItemType::Bool)
+                        .scope(Scope::App)
+                        .risk(Risk::High)
+                        .persist(true),
+                );
+                items.push(
+                    SchemaItem::new(FIREWALL_BLOCK_MOBILE, ItemType::Bool)
+                        .scope(Scope::App)
+                        .risk(Risk::High)
+                        .persist(true),
+                );
+            }
         }
         Schema {
             module: "network".to_string(),
@@ -356,13 +523,38 @@ impl Module for NetworkModule {
         self.collect_with(keys)
     }
 
-    fn apply(&self, _req: &Map<String, Value>) -> Result<ApplyResult> {
-        // Phase 1 is read-only. `set` is refused by `Schema::validate_request` before it reaches
-        // here, and `apply-boot` skips a module with no persisted settings, so this is a guard
-        // against a future caller rather than a reachable path today.
-        Err(Error::unsupported(
-            "the network module has no writable items yet (Private DNS and Data Saver arrive in phase 2)",
-        ))
+    fn apply(&self, req: &Map<String, Value>) -> Result<ApplyResult> {
+        self.apply_with(req, &command_runner)
+    }
+
+    fn drift(&self, settings: &Map<String, Value>) -> Result<Vec<String>> {
+        self.drift_with(settings, &command_runner)
+    }
+
+    fn sanitize_boot(&self, req: &Map<String, Value>) -> Map<String, Value> {
+        let mut out = req.clone();
+        for key in [FIREWALL_BLOCK_WIFI, FIREWALL_BLOCK_MOBILE] {
+            if let Some(Value::Object(map)) = out.get_mut(key) {
+                map.retain(|pkg, _| {
+                    firewall::is_package_name(pkg)
+                        && !firewall::FIXED_DENYLIST.contains(&pkg.as_str())
+                });
+            }
+        }
+        out
+    }
+
+    fn reset(&self) -> Result<()> {
+        if firewall_exec::has_iptables(&self.fs) {
+            let _ = firewall_exec::off_with(
+                &self.fs,
+                self.state_dir.as_deref(),
+                self.events.as_ref(),
+                &command_runner,
+            );
+        }
+        firewall_exec::clear_state(self.state_dir.as_deref());
+        Ok(())
     }
 
     fn in_snapshot(&self) -> bool {

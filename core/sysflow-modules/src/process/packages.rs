@@ -35,6 +35,21 @@ impl Packages {
             .map(String::as_str)
     }
 
+    /// Look up the app UID for a package name (exact match).
+    pub fn uid_of(&self, package: &str) -> Option<u32> {
+        self.by_app_id
+            .iter()
+            .find(|(_, names)| names.iter().any(|name| name == package))
+            .map(|(uid, _)| *uid)
+    }
+
+    /// Build directly from `/data/system/packages.list` text (used when no cache dir exists).
+    pub fn from_packages_list(text: &str) -> Self {
+        Packages {
+            by_app_id: parse_packages_list(text),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.by_app_id.is_empty()
     }

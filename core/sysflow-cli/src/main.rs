@@ -12,6 +12,7 @@ mod mem_probe;
 mod network_connections;
 mod network_data_saver;
 mod network_dns;
+mod network_firewall;
 mod network_interfaces;
 mod network_probe;
 mod process_actions;
@@ -359,6 +360,8 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         // Data Saver (P2 Step 5): `cmd netpolicy` first, the settings key as fallback, always
         // verified by a cold read-back.
         "data-saver" if module == "network" => network_data_saver::run(reg, rest),
+        // Per-app firewall (P3 Step 8): status, unconditional off, and forced resync.
+        "firewall" if module == "network" => network_firewall::run(reg, rest),
         "probe" if module == "network" => network_probe::run(reg),
         "health" if module == "battery" => battery_health::run(reg, rest.contains(&"--refresh")),
         "apps" if module == "battery" => {

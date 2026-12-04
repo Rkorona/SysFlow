@@ -20,7 +20,7 @@ order and the state.
 | Process | §3.25 | ✅ implemented, device-verified | optional cross-check items |
 | Storage | §3.26 | 🚧 Step 0–5 host-complete | `storage probe` on device + acceptance |
 | Display / refresh rate | §3.27 | ✅ implemented, **device-accepted 2026-12-03** | — |
-| Network | §3.29 | 🚧 P1 telemetry 2026-11-30; P2 steps 4–5 2026-12-03; P2 step 6 (`network connections`) + device probe ×2 + egress fix 2026-12-04 | `netd` filter-table check before P3 |
+| Network | §3.29 | 🚧 P1/P2 (`dns`, `data-saver`, `connections`) + P3 Step 7–8 (firewall backend) | P3 Step 9 (APK 防火墙页 & WebUI 救援入口) |
 | App manager | §3.28 | ⬜ design only (`docs/app-manager-module-plan.md`, ~10.5 d) | after network P2 |
 | Polish / release | — | ⬜ | Tile/presets, i18n, v1.0.0 |
 

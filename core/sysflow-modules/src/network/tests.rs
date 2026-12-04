@@ -196,17 +196,31 @@ fn an_empty_root_is_unsupported_rather_than_empty_values() {
 }
 
 #[test]
-fn schema_items_are_all_read_only_and_not_persisted() {
+fn schema_items_distinguish_phase_one_readonly_and_firewall_persisted() {
     let (_root, module) = fixture("schema");
     let schema = module.schema();
     assert!(schema.supported);
     let ids: Vec<&str> = schema.items.iter().map(|item| item.id.as_str()).collect();
-    for id in [RX_KB, TX_KB, LINK, DEFAULT_IFACE, TCP_ESTABLISHED] {
+    for id in [
+        RX_KB,
+        TX_KB,
+        LINK,
+        DEFAULT_IFACE,
+        TCP_ESTABLISHED,
+        FIREWALL_ENABLED,
+        FIREWALL_BLOCK_WIFI,
+        FIREWALL_BLOCK_MOBILE,
+    ] {
         assert!(ids.contains(&id), "missing {id}");
     }
     for item in &schema.items {
-        assert!(!item.persist, "{} must not be persisted", item.id);
-        assert_eq!(item.ty, sysflow_core::schema::ItemType::Readonly);
+        if item.id.starts_with("network.firewall.") {
+            assert!(item.persist, "{} must be persisted", item.id);
+            assert_eq!(item.ty, sysflow_core::schema::ItemType::Bool);
+        } else {
+            assert!(!item.persist, "{} must not be persisted", item.id);
+            assert_eq!(item.ty, sysflow_core::schema::ItemType::Readonly);
+        }
     }
     assert_eq!(schema.items[0].unit.as_deref(), Some("kB"));
 }
@@ -265,10 +279,10 @@ fn no_default_route_is_reported_as_none() {
 }
 
 #[test]
-fn apply_is_refused_because_phase_one_is_read_only() {
+fn empty_apply_is_rejected_with_invalid_arg() {
     let (_root, module) = fixture("apply");
     let err = module.apply(&serde_json::Map::new()).unwrap_err();
-    assert_eq!(err.code, sysflow_core::error::ErrorCode::Unsupported);
+    assert_eq!(err.code, sysflow_core::error::ErrorCode::InvalidArg);
 }
 
 // ---- network interfaces -----------------------------------------------------------------------
@@ -1250,4 +1264,271 @@ fn connections_fails_unsupported_when_proc_tcp_is_missing() {
     let fs = Sysfs::new(dir);
     let err = connections::run(&fs, None, 50, 1200).unwrap_err();
     assert_eq!(err.code, sysflow_core::error::ErrorCode::Unsupported);
+}
+
+// ---- P3 Step 8: firewall execution, rollback, drift & off ------------------------------------
+
+#[derive(Default)]
+struct TableState {
+    has_chain: bool,
+    has_jump: bool,
+    rules: Vec<String>,
+}
+
+struct IptablesStub {
+    v4: RefCell<TableState>,
+    v6: RefCell<TableState>,
+    fail_on_uid: RefCell<Option<String>>,
+    silent_noop: RefCell<bool>,
+}
+
+impl IptablesStub {
+    fn new() -> Self {
+        IptablesStub {
+            v4: RefCell::new(TableState::default()),
+            v6: RefCell::new(TableState::default()),
+            fail_on_uid: RefCell::new(None),
+            silent_noop: RefCell::new(false),
+        }
+    }
+
+    fn simulate_netd_flush(&self) {
+        self.v4.borrow_mut().has_jump = false;
+        self.v4.borrow_mut().rules.clear();
+    }
+
+    fn runner(&self) -> impl Fn(&str, &[&str], Duration) -> sysflow_core::Result<String> + '_ {
+        move |exe, args, _timeout| {
+            let mut table = if exe.ends_with("ip6tables") {
+                self.v6.borrow_mut()
+            } else {
+                self.v4.borrow_mut()
+            };
+
+            match args {
+                ["-S", chain] => {
+                    if !table.has_chain {
+                        return Err(Error::io("iptables: No chain/target/match by that name."));
+                    }
+                    let mut out = format!("-N {chain}\n");
+                    for rule in &table.rules {
+                        out.push_str(rule);
+                        out.push('\n');
+                    }
+                    Ok(out)
+                }
+                ["-N", _chain] => {
+                    if table.has_chain {
+                        return Err(Error::io("iptables: Chain already exists."));
+                    }
+                    table.has_chain = true;
+                    Ok(String::new())
+                }
+                ["-F", _chain] => {
+                    if !table.has_chain {
+                        return Err(Error::io("iptables: No chain/target/match by that name."));
+                    }
+                    table.rules.clear();
+                    Ok(String::new())
+                }
+                ["-X", _chain] => {
+                    if !table.has_chain {
+                        return Err(Error::io("iptables: No chain/target/match by that name."));
+                    }
+                    table.has_chain = false;
+                    table.rules.clear();
+                    Ok(String::new())
+                }
+                ["-C", "OUTPUT", "-j", _chain] => {
+                    if table.has_jump {
+                        Ok(String::new())
+                    } else {
+                        Err(Error::io(
+                            "iptables: Bad rule (does a matching rule exist in that chain?).",
+                        ))
+                    }
+                }
+                ["-A", "OUTPUT", "-j", _chain] => {
+                    table.has_jump = true;
+                    Ok(String::new())
+                }
+                ["-D", "OUTPUT", "-j", _chain] => {
+                    if table.has_jump {
+                        table.has_jump = false;
+                        Ok(String::new())
+                    } else {
+                        Err(Error::io("iptables: Bad rule"))
+                    }
+                }
+                ["-A", chain, ..] if *chain == firewall::CHAIN_NAME => {
+                    if let Some(bad_uid) = self.fail_on_uid.borrow().as_deref() {
+                        if args.contains(&bad_uid) {
+                            return Err(Error::io("iptables: simulated kernel failure"));
+                        }
+                    }
+                    if !*self.silent_noop.borrow() {
+                        table.rules.push(args.join(" "));
+                    }
+                    Ok(String::new())
+                }
+                _ => Err(Error::io(format!("unexpected iptables args: {args:?}"))),
+            }
+        }
+    }
+}
+
+fn firewall_fixture(name: &str) -> (PathBuf, PathBuf, NetworkModule) {
+    let (root, _module) = fixture(name);
+    let data_dir = root.join("data");
+    let state_dir = data_dir.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    write(
+        &root,
+        "data/system/packages.list",
+        "com.wifi.only 10123 0 /data/user/0/com.wifi.only default:targetSdkVersion=35 none 0 0\n\
+         com.mobile.only 10124 0 /data/user/0/com.mobile.only default:targetSdkVersion=35 none 0 0\n",
+    );
+    let module = NetworkModule::with_state_dir(Sysfs::new(&root), &state_dir);
+    (root, data_dir, module)
+}
+
+#[test]
+fn firewall_apply_syncs_v4_v6_reads_back_from_kernel_and_emits_event() {
+    let (_root, data_dir, module) = firewall_fixture("fw-apply");
+    let stub = IptablesStub::new();
+
+    let mut req = serde_json::Map::new();
+    req.insert(FIREWALL_ENABLED.into(), json!(true));
+    req.insert(FIREWALL_BLOCK_WIFI.into(), json!({ "com.wifi.only": true }));
+    req.insert(
+        FIREWALL_BLOCK_MOBILE.into(),
+        json!({ "com.mobile.only": true }),
+    );
+
+    let applied = module.apply_with(&req, &stub.runner()).unwrap();
+    assert!(applied.mismatch.is_empty());
+    assert_eq!(applied.applied[FIREWALL_ENABLED], json!(true));
+    assert_eq!(
+        applied.applied[FIREWALL_BLOCK_WIFI],
+        json!({ "com.wifi.only": true })
+    );
+    assert_eq!(
+        applied.applied[FIREWALL_BLOCK_MOBILE],
+        json!({ "com.mobile.only": true })
+    );
+
+    let status =
+        firewall_exec::status_with(&module.fs, Some(&data_dir.join("state")), &stub.runner())
+            .unwrap();
+    assert_eq!(status["enabled"], json!(true));
+    assert_eq!(status["synced"], json!(true));
+    assert_eq!(status["jump_installed"], json!(true));
+    assert_eq!(status["rules"]["v4"], json!(2));
+    assert_eq!(status["rules"]["v6"], json!(2));
+
+    let events = EventStore::new(&data_dir)
+        .list(EventFilter {
+            module: Some("network"),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_type, "network_firewall_applied");
+}
+
+#[test]
+fn firewall_failure_rolls_back_to_previous_rules_and_emits_error_event() {
+    let (_root, data_dir, module) = firewall_fixture("fw-rollback");
+    let stub = IptablesStub::new();
+
+    // First apply a valid rule set.
+    let mut initial = serde_json::Map::new();
+    initial.insert(FIREWALL_ENABLED.into(), json!(true));
+    initial.insert(FIREWALL_BLOCK_WIFI.into(), json!({ "com.wifi.only": true }));
+    module.apply_with(&initial, &stub.runner()).unwrap();
+
+    // Next apply fails on uid 10124 during append: must roll back to the 1 existing rule (10123).
+    *stub.fail_on_uid.borrow_mut() = Some("10124".to_string());
+    let mut second = serde_json::Map::new();
+    second.insert(FIREWALL_ENABLED.into(), json!(true));
+    second.insert(
+        FIREWALL_BLOCK_MOBILE.into(),
+        json!({ "com.mobile.only": true }),
+    );
+    assert!(module.apply_with(&second, &stub.runner()).is_err());
+
+    *stub.fail_on_uid.borrow_mut() = None;
+    assert_eq!(stub.v4.borrow().rules.len(), 1);
+    assert!(stub.v4.borrow().rules[0].contains("10123"));
+
+    let events = EventStore::new(&data_dir)
+        .list(EventFilter {
+            module: Some("network"),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e.event_type == "network_firewall_failed"));
+}
+
+#[test]
+fn firewall_silent_noop_is_caught_by_readback_and_rolled_back() {
+    let (_root, _data_dir, module) = firewall_fixture("fw-silent-noop");
+    let stub = IptablesStub::new();
+    *stub.silent_noop.borrow_mut() = true;
+
+    let mut req = serde_json::Map::new();
+    req.insert(FIREWALL_ENABLED.into(), json!(true));
+    req.insert(FIREWALL_BLOCK_WIFI.into(), json!({ "com.wifi.only": true }));
+    let err = module.apply_with(&req, &stub.runner()).unwrap_err();
+    assert!(err.to_string().contains("read-back mismatch"));
+    assert!(!stub.v4.borrow().has_chain);
+    assert!(!stub.v4.borrow().has_jump);
+}
+
+#[test]
+fn firewall_drift_detects_netd_flush_and_resync_restores_rules() {
+    let (_root, data_dir, module) = firewall_fixture("fw-drift");
+    let stub = IptablesStub::new();
+
+    let mut req = serde_json::Map::new();
+    req.insert(FIREWALL_ENABLED.into(), json!(true));
+    req.insert(FIREWALL_BLOCK_WIFI.into(), json!({ "com.wifi.only": true }));
+    module.apply_with(&req, &stub.runner()).unwrap();
+
+    assert!(module.drift_with(&req, &stub.runner()).unwrap().is_empty());
+
+    // Simulate external flush of jump/rules.
+    stub.simulate_netd_flush();
+    let drifted = module.drift_with(&req, &stub.runner()).unwrap();
+    assert!(!drifted.is_empty());
+
+    let resynced = firewall_exec::resync_with(
+        &module.fs,
+        Some(&data_dir.join("state")),
+        None,
+        &stub.runner(),
+    )
+    .unwrap();
+    assert_eq!(resynced["synced"], json!(true));
+    assert_eq!(resynced["rules"]["v4"], json!(1));
+}
+
+#[test]
+fn firewall_off_always_succeeds_even_when_already_empty() {
+    let (_root, data_dir, module) = firewall_fixture("fw-off");
+    let stub = IptablesStub::new();
+
+    let off = firewall_exec::off_with(
+        &module.fs,
+        Some(&data_dir.join("state")),
+        None,
+        &stub.runner(),
+    )
+    .unwrap();
+    assert_eq!(off["enabled"], json!(false));
+    assert_eq!(off["jump_removed"], json!(true));
 }
