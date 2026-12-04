@@ -42,7 +42,10 @@ keystore.properties
 secrets/
 
 # Device probe dumps (kept locally, not in the repo)
-*-probe.json
+*-probe*.json
+
+# Scratch dumps from device sessions
+tmp/
 
 # Release artifacts and archives
 dist/

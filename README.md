@@ -251,7 +251,9 @@ sysflow network probe --pretty           # hidden diagnostics: settings / cmd / 
 ```
 
 Everything in `snapshot` is a file read (`/proc/net/dev`, `/proc/net/route`, `/proc/net/tcp{,6}`,
-`/sys/class/net`), so the 2 s poll forks nothing. Private DNS is a verb because Android persists it:
+`/sys/class/net`), so the 2 s poll forks nothing. Those legacy tables are only an approximation on a
+multi-network Android, so `network interfaces` also reports `egress` — the kernel's own `ip route
+get` answer for where traffic really leaves. Private DNS is a verb because Android persists it:
 the write is a two-key transaction (specifier first, then mode, rolled back if the mode write fails),
 verified by a cold read-back that reports `mismatch: true` when the ROM ignores the change. The
 provider hostname is reported for both TLS modes, because Android's "Automatic" mode keeps it in

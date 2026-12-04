@@ -42,6 +42,24 @@ internal fun NetworkInterface.isRelevant(defaultIface: String? = null): Boolean 
         (txKb ?: 0) > 0 ||
         (defaultIface != null && name == defaultIface)
 
+/**
+ * `network interfaces` → `egress`: the interface the kernel would send an internet packet out of.
+ *
+ * The legacy `/proc` tables behind `network.link`/`network.default_iface` are not authoritative on
+ * Android once two networks are up (Wi-Fi + cellular), so the verb adds this lookup and the page
+ * shows it as 「当前出口」.
+ */
+data class Egress(val iface: String, val kind: String)
+
+internal fun egressOf(payload: JsonObject): Egress? {
+    val value = payload["egress"] as? JsonObject ?: return null
+    val iface = value["iface"]?.jsonPrimitive?.contentOrNull ?: return null
+    return Egress(
+        iface = iface,
+        kind = value["kind"]?.jsonPrimitive?.contentOrNull ?: "unknown",
+    )
+}
+
 /** One interface out of `network interfaces`. */
 data class NetworkInterface(
     val name: String,

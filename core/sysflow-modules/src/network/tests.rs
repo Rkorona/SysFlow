@@ -96,6 +96,10 @@ const IP_ADDR: &str = "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft
 3: wlan0    inet6 fe80::1234:5678/64 scope link \\       valid_lft forever preferred_lft forever\n\
 4: rmnet_data0    inet 10.12.34.56/30 scope global rmnet_data0\\       valid_lft forever preferred_lft forever\n";
 
+/// `ip route get 1.1.1.1` on the fixture: the kernel would send traffic out of `wlan0`.
+const IP_ROUTE_GET: &str =
+    "1.1.1.1 via 192.168.1.1 dev wlan0 table wlan0 src 192.168.1.23 uid 0\n    cache mtu 1500 \n";
+
 /// Records every argv it is asked to run, so a test can assert what was forked.
 struct Runner {
     calls: RefCell<Vec<Vec<String>>>,
@@ -120,6 +124,11 @@ impl Runner {
         call.extend(args.iter().map(|arg| arg.to_string()));
         self.calls.borrow_mut().push(call.clone());
         match args {
+            // `ip route get` — the authoritative egress lookup (see `route::parse_egress`).
+            ["route", "get", "1.1.1.1"] | ["ip", "route", "get", "1.1.1.1"] => match &self.ip {
+                Ok(_) => Ok(IP_ROUTE_GET.to_string()),
+                Err(_) => Err(Error::io("ip route get exited with 1".to_string())),
+            },
             ["-o", "addr", "show"] | ["ip", "-o", "addr", "show"] => match &self.ip {
                 Ok(text) => Ok(text.clone()),
                 Err(error) => Err(Error::io(error.clone())),
@@ -272,7 +281,12 @@ fn interfaces_payloads_classify_count_and_resolve_addresses() {
     assert_eq!(value["link"], "wifi");
     assert_eq!(value["default_iface"], "wlan0");
     assert!(value["elapsed_ms"].as_u64().is_some());
-    assert_eq!(runner.called(), 1, "exactly one fork for the address list");
+    // Two forks: the address list and the egress lookup. Both belong to the verb, never to
+    // `snapshot`.
+    assert_eq!(runner.called(), 2, "address list + egress");
+    // The legacy main tables say Wi-Fi too, and the authoritative lookup agrees here.
+    assert_eq!(value["egress"]["iface"], "wlan0");
+    assert_eq!(value["egress"]["kind"], "wifi");
 
     let ifaces = value["ifaces"].as_array().unwrap();
     let names: Vec<&str> = ifaces
@@ -333,10 +347,38 @@ fn a_failing_ip_fork_falls_back_instead_of_failing_the_verb() {
     let (_root, module) = fixture("interfaces-ipfails");
     let runner = Runner::new(Err("ip exited with 1".to_string()));
     let value = module.interfaces_with(&|exe, args, timeout| runner.run(exe, args, timeout));
-    assert_eq!(runner.called(), 1);
+    assert_eq!(
+        runner.called(),
+        2,
+        "both forks failed, neither aborts the verb"
+    );
+    assert!(
+        value.get("egress").is_none(),
+        "no route answer means no egress, not a guessed one"
+    );
     let ifaces = value["ifaces"].as_array().unwrap();
     // /proc/net/if_inet6 is empty in the fixture, so no addresses are claimed at all.
     assert!(ifaces.iter().all(|iface| iface.get("addresses").is_none()));
+}
+
+#[test]
+fn the_egress_parser_reads_the_kernels_answer() {
+    // The real mobile-only answer (2026-12-04): the v4 egress is rmnet_data0, while the legacy v6
+    // main table pointed at rmnet_data1 — two different interfaces for two families.
+    assert_eq!(
+        route::parse_egress(
+            "1.1.1.1 via 10.119.14.60 dev rmnet_data0 table rmnet_data0 src 10.119.14.59 uid 0 \n    cache mtu 1400 \n"
+        )
+        .as_deref(),
+        Some("rmnet_data0")
+    );
+    assert_eq!(
+        route::parse_egress("1.1.1.1 dev wlan0 src 192.168.43.139 uid 0").as_deref(),
+        Some("wlan0")
+    );
+    assert_eq!(route::parse_egress("unreachable 1.1.1.1"), None);
+    assert_eq!(route::parse_egress(""), None);
+    assert_eq!(route::parse_egress("1.1.1.1 dev"), None);
 }
 
 #[test]

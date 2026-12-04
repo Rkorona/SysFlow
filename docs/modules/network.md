@@ -45,13 +45,18 @@ Measured, not assumed. Blocks the run could not settle are listed under "Open it
    and the chains of every other owner on the device (`fw_*`, `bw_*`, `oem_*`, `tetherctrl_*`, `st_*`,
    `firewall_f`, plus third-party-looking `block_*`). `OUTPUT` already has seven jumps and no
    `SYSFLOW_OUT`. P3 must therefore add exactly one jump and never touch those chains.
-4. **`-m owner` looks available, and the first probe lied about it.** `iptables -m owner --help`
-   prints the generic usage first and the owner options at line ~70; the probe checked only its
-   20-line excerpt and reported `-m owner` unavailable. The probe now searches the full stdout and
-   records the matching line — needs one re-run to confirm on the device.
-5. **`dumpsys netstats` is cheap: 19 ms, 363 lines, 15.7 KB.** The 800 ms budget in the plan has
-   plenty of room, so `network apps` (Step 6) can parse the text dump directly with a 60 s cache.
-   The per-UID row format was not in the old excerpt; the probe now samples five `uid=` lines.
+4. **`-m owner` is available — the first probe lied about it.** `iptables -m owner --help` prints
+   the generic usage first and the owner options at line ~70; the probe checked only its 20-line
+   excerpt and reported `-m owner` unavailable. The fixed probe (full-stdout search) confirms it on
+   both tables: `[!] --uid-owner userid[-userid]      Match local UID` (iptables 9 ms, ip6tables 8 ms).
+   P3's core mechanism exists on this ROM.
+5. **`dumpsys netstats` is cheap (19–22 ms, 363–383 lines, ~16 KB) but carries no per-UID bytes on
+   this ROM.** The full dump (2026-12-04, `tmp/netstats.txt`) has `Active interfaces`, `Active UID
+   interfaces` (counts only: `{uid=1000,package=android}=908`), an empty `Dev stats`, `Xt stats` per
+   *network* (`st/rb/rp/tb/tp` per ident), BPF map contents and factory logs — no `UID stats`
+   section. So `network apps` cannot be built from this dump; per §4.5 of the plan it reports
+   `available:false` with that reason, and Step 6 starts with `network connections` (feasible: every
+   `/proc/net/tcp{,6}` row has `uid` + `inode`).
 6. **`cmd netpolicy` works and prints a different wording than assumed:**
    `Restrict background status: disabled`. `cmd netpolicy help` exits 255 (no help subcommand), so
    the verb must not depend on it. The `data_saver_mode` settings fallback read `null` (never set).
@@ -61,20 +66,35 @@ Measured, not assumed. Blocks the run could not settle are listed under "Open it
    (`private_dns_specifier=<provider>.dns.nextdns.io`, both reads 23–25 ms). Android's "Automatic"
    mode carries the specifier too, so the module now reports `hostname` for `opportunistic` as well
    and `network dns set --mode opportunistic --hostname …` is accepted.
-8. **Wi-Fi was off during the run** (`cmd wifi status` → "Wifi is disabled", `wlan0` down). The
-   `wlan0` naming and the `cmd wifi status` format still need one run with Wi-Fi connected.
-9. **Sockets are readable and cheap**: 114 rows total, 72 `ESTABLISHED`, with `uid` and `inode` in
-   every row — enough for `network connections` (Step 6) to map inode → pid → package.
-10. **`ip -o addr show` works** (`/system/bin/ip`, 11 ms, 4 interfaces with addresses), so
+8. **Wi-Fi, second run:** connected to `WIFI-8205` (RSSI −39, 144 Mbps, `192.168.43.139`), `wlan0`
+   up with carrier, and **cellular stays up next to it** (`rmnet_data1`, `rmnet_data8`). The
+   `cmd wifi status` text is parseable (`Wifi is connected to "<SSID>"` plus a `WifiInfo:` line with
+   SSID/BSSID/RSSI/link speed), 24 ms. Per-interface blocking therefore has to name the interface
+   (`-o wlan0` / `-o rmnet*`); "mobile is gone while Wi-Fi is up" is false.
+9. **The legacy main tables are not the current link.** Measured both ways: with Wi-Fi connected the
+   v4 main table held only `wlan0`'s subnet route while the v6 main table still had `rmnet_data1` as
+   default; mobile-only, the v6 main table again named `rmnet_data1` while the kernel sent v4 traffic
+   out of **`rmnet_data0`** (`ip route get 1.1.1.1` → `dev rmnet_data0 src 10.119.14.59`). `ip rule`
+   on this ROM is mark-based (`15040`/`16000`/`17000`/`22040` per uid/mark, ending at `32000
+   unreachable`) with **no `main` lookup at all**, so `/proc/net/route{,6}` cannot be authoritative.
+   Decision: the items stay the cheap fork-free main-table view (documented in §3.29), and
+   `network interfaces` gained `egress` — `ip route get 1.1.1.1` parsed to `{iface, kind}` — as the
+   authoritative answer. `network probe` now records that lookup plus the v6 one.
+10. **Sockets are readable and cheap**: 114–173 rows, 72–107 `ESTABLISHED`, with `uid` and `inode`
+    in every row — enough for `network connections` (Step 6) to map inode → pid → package.
+11. **`ip -o addr show` works** (`/system/bin/ip`, 11 ms, 4 interfaces with addresses), so
     `network interfaces` does not fall back to `/proc/net/if_inet6` on this ROM.
 
 ## Open items (second probe run)
 
-- [ ] re-run `network probe` with **Wi-Fi connected**: confirm `wlan0` naming, `cmd wifi status`
-      output and whether the cellular interfaces stay up next to Wi-Fi
-- [ ] confirm `firewall.owner_match` is now `true` and `firewall.blocks.iptables.owner_match.line`
-      contains `uid-owner`
-- [ ] read `netstats.uid_lines`: if empty, `network apps` needs another source
+- [x] re-run `network probe` with **Wi-Fi connected** — done 2026-12-04 (findings §8–§9)
+- [x] confirm `firewall.owner_match` is now `true` and the matched line contains `uid-owner` — done
+- [x] settle the **egress** source for `network.link` / `network.default_iface` — done:
+      `network interfaces.egress` from `ip route get` (findings §9)
+- [x] `dumpsys netstats`: does the dump carry per-UID byte counters? — no; `network apps` stays
+      `available:false`, Step 6 continues with `network connections` (findings §5)
+- [ ] re-probe with Wi-Fi connected and confirm `egress` names `wlan0` while the legacy tables say
+      mobile (`network probe` now records both lookups)
 - [ ] whether `netd` flushes the filter table on a network switch (needs `iptables -S` before/after a
       Wi-Fi ↔ mobile switch) — decides whether P3 needs a jump check on every link event
 
@@ -236,7 +256,7 @@ Host measurements only; the device column is filled after the probe run.
 |---|---|---|---|
 | `probe()` (every `caps` / `snapshot` poll) | < 5 ms | `stat` of 4 paths | not timed (stat only) |
 | `collect()` in `snapshot` | < 3 ms | 3 small file reads | not timed (file reads only) |
-| `network interfaces` | < 20 ms | 1 fork + 3 reads | `ip -o addr show` 11 ms |
+| `network interfaces` | < 30 ms | 2 forks + 3 reads | `ip -o addr show` 11 ms + `ip route get` |
 | `iptables -S` (probe) | < 100 ms | stub | 10 ms (110 rules) |
 | `settings get global private_dns_*` | < 300 ms | stub | 23–25 ms per key |
 | `cmd netpolicy get restrict-background` | < 300 ms | stub | 14 ms |

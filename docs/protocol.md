@@ -1787,6 +1787,12 @@ module's own `state/network.json`.
   `ipsec*` → `vpn`, anything else → `unknown`). No `dumpsys` call is involved, so the value is
   available in a 2 s snapshot poll; a name the table does not cover is reported as `unknown` rather
   than guessed at.
+- **`network.link` and `network.default_iface` are the legacy main-table view.** Android selects the
+  real route by fwmark/`ip rule`, so once two networks are up (Wi-Fi next to cellular) the main
+  tables can name the wrong interface — measured on the reference device on 2026-12-04, where the v6
+  main table pointed at the cellular link. A client that must show the *current* link uses the
+  `egress` field of `network interfaces`; the items stay as the cheap, fork-free approximation used
+  by `snapshot` and history.
 - `snapshot` touches exactly three files and forks nothing: `/proc/net/dev`, `/proc/net/route`
   (`/proc/net/ipv6_route` only when the v4 table has no default) and `/proc/net/tcp{,6}`.
 
@@ -1797,6 +1803,7 @@ an address list is wrong the moment the device changes network, and the call is 
 
 ```json
 {"v":1,"ok":true,"data":{"elapsed_ms":9,"link":"wifi","default_iface":"wlan0",
+  "egress":{"iface":"wlan0","kind":"wifi"},
   "rx_kb":1048576,"tx_kb":209715,
   "ifaces":[
    {"name":"wlan0","kind":"wifi","up":true,"carrier":true,"mtu":1500,"mac":"aa:bb:cc:dd:ee:ff",
@@ -1814,6 +1821,12 @@ an address list is wrong the moment the device changes network, and the call is 
   as the kernel says it, and a client must not interpret it.
 - `addresses` come from `ip -o addr show` (both families). Without a usable `ip` binary the verb
   falls back to `/proc/net/if_inet6`, which covers IPv6 only, rather than reporting no address.
+- `egress` is the kernel's own answer to "where would a packet to the internet leave?" (`ip route get
+  1.1.1.1`, `dev <iface>` parsed, kind by the same prefix table). It costs a second fork inside this
+  verb and is the authoritative current link; `link`/`default_iface` above remain the main-table
+  view. Omitting `egress` means the lookup failed — never a guessed interface. An IPv6-only network
+  can answer a different interface than the v4 lookup, which is why the verb reports the v4 lookup
+  and the probe records both.
 - A missing counter row leaves `rx_kb`/`tx_kb` out for that interface; the top-level totals are
   omitted when no row parsed at all.
 

@@ -62,6 +62,25 @@ class NetworkModelsTest {
     }
 
     @Test
+    fun theEgressLookupWinsOverTheLegacyTables() {
+        // Mobile-only device: the legacy v6 main table named rmnet_data1 while the v4 kernel lookup
+        // went out of rmnet_data0. `egress` is the answer the page shows.
+        val payload = json(
+            """{"link":"mobile","default_iface":"rmnet_data1",
+               "egress":{"iface":"rmnet_data0","kind":"mobile"},"ifaces":[]}""",
+        )
+        val egress = egressOf(payload)
+        assertEquals("rmnet_data0", egress?.iface)
+        assertEquals("mobile", egress?.kind)
+    }
+
+    @Test
+    fun aMissingEgressIsAbsentNotGuessed() {
+        assertNull(egressOf(json("""{"link":"mobile"}""")))
+        assertNull(egressOf(json("""{"egress":{"kind":"wifi"}}""")))
+    }
+
+    @Test
     fun placeholderInterfacesAreNotRelevant() {
         assertFalse(
             NetworkInterface(name = "epdg3", kind = "unknown", up = false).isRelevant(),

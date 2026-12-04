@@ -27,6 +27,8 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
         val values: NetworkValues = NetworkValues(),
         val interfaces: List<NetworkInterface> = emptyList(),
         val interfacesMs: Long? = null,
+        /** Where traffic really leaves; null when the verb could not run `ip route get`. */
+        val egress: Egress? = null,
         val rx: List<ChartPoint> = emptyList(),
         val tx: List<ChartPoint> = emptyList(),
         val historyLoading: Boolean = false,
@@ -60,6 +62,7 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                     values = values,
                     interfaces = interfaces,
                     interfacesMs = interfaces?.get("elapsed_ms")?.toString(),
+                    egress = interfaces?.let(::egressOf),
                     dns = dns,
                     dataSaver = dataSaver,
                 )
@@ -70,6 +73,7 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                         values = refreshed.values,
                         interfaces = refreshed.interfaces?.let(::networkInterfaceList) ?: it.interfaces,
                         interfacesMs = refreshed.interfacesMs?.toLongOrNull() ?: it.interfacesMs,
+                        egress = refreshed.egress ?: it.egress,
                         dns = refreshed.dns ?: it.dns,
                         dataSaver = refreshed.dataSaver ?: it.dataSaver,
                         error = null,
@@ -170,6 +174,7 @@ private data class NetworkRefresh(
     val values: NetworkValues,
     val interfaces: JsonObject?,
     val interfacesMs: String?,
+    val egress: Egress?,
     val dns: DnsState?,
     val dataSaver: DataSaverState?,
 )

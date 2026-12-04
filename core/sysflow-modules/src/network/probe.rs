@@ -59,6 +59,7 @@ pub fn run_with(fs: &Sysfs, run_command: &CommandRunner<'_>) -> Value {
         raw_file_block(fs, PROC_WIRELESS, &mut notes),
     );
     out.insert("ip".into(), ip_block(fs, run_command, &mut notes));
+    out.insert("egress".into(), egress_block(fs, run_command, &mut notes));
     out.insert("dns".into(), dns_block(fs, run_command, &mut notes));
     out.insert(
         "netpolicy".into(),
@@ -227,6 +228,30 @@ fn ip_block(fs: &Sysfs, run_command: &CommandRunner<'_>, notes: &mut Vec<String>
             json!({ "available": false, "binary": binary, "ms": ms, "error": error.to_string() })
         }
     }
+}
+
+/// Which interface a packet to a public address would really leave through.
+///
+/// The raw `ip route get` answers are kept next to the parsed value: on a multi-network device the
+/// legacy `/proc` tables and the kernel's own lookup disagree, and the evidence is what settled it
+/// on 2026-12-04 (see `docs/modules/network.md`).
+fn egress_block(fs: &Sysfs, run_command: &CommandRunner<'_>, notes: &mut Vec<String>) -> Value {
+    let Some(binary) = super::binary(fs, IP_BINARIES) else {
+        notes.push("no ip binary: the egress lookup cannot run".to_string());
+        return json!({ "available": false });
+    };
+    let exe = executable(fs, binary);
+    let toybox = binary.ends_with("toybox");
+    let mut v4: Vec<&str> = if toybox { vec!["ip"] } else { vec![] };
+    v4.extend(["route", "get", "1.1.1.1"]);
+    let mut v6: Vec<&str> = if toybox { vec!["ip", "-6"] } else { vec!["-6"] };
+    v6.extend(["route", "get", "2606:4700:4700::1111"]);
+    json!({
+        "available": true,
+        "v4": run_block(run_command, &exe, &v4, QUICK_TIMEOUT, 4),
+        "v6": run_block(run_command, &exe, &v6, QUICK_TIMEOUT, 4),
+        "egress": super::egress(fs, run_command),
+    })
 }
 
 fn dns_block(fs: &Sysfs, run_command: &CommandRunner<'_>, notes: &mut Vec<String>) -> Value {

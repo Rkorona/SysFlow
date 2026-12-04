@@ -176,6 +176,8 @@ pub fn interfaces_with(fs: &Sysfs, run: &CommandRunner<'_>) -> Value {
         out["rx_kb"] = json!(counters::kb(totals.rx_bytes));
         out["tx_kb"] = json!(counters::kb(totals.tx_bytes));
     }
+    // The legacy main tables first (free), then the authoritative answer: `link`/`default_iface`
+    // describe the main tables, `egress` describes where a packet really leaves.
     match &link {
         Some(link) => {
             out["link"] = json!(link.kind_str());
@@ -186,6 +188,12 @@ pub fn interfaces_with(fs: &Sysfs, run: &CommandRunner<'_>) -> Value {
         // Neither routing table is readable: the link is not "none", it is unknown.
         None => out["link"] = json!("unknown"),
     }
+    if let Some(iface) = egress(fs, run) {
+        out["egress"] = json!({
+            "iface": iface,
+            "kind": ifaces::kind_of(&iface).public_str(),
+        });
+    }
     out["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
     out
 }
@@ -193,6 +201,25 @@ pub fn interfaces_with(fs: &Sysfs, run: &CommandRunner<'_>) -> Value {
 /// First existing candidate, as the device path (not the resolved one).
 pub fn binary<'a>(fs: &Sysfs, candidates: &[&'a str]) -> Option<&'a str> {
     candidates.iter().copied().find(|path| fs.exists(path))
+}
+
+/// Egress interface for a public destination, via `ip route get`.
+///
+/// Costs one fork, so it belongs to verbs (`network interfaces`, `network probe`) and never to
+/// `snapshot`: the 2 s poll must stay fork-free. The answer is what the kernel would actually do,
+/// which the legacy `/proc` tables cannot promise on a multi-network Android (see
+/// [`route::parse_egress`]).
+pub fn egress(fs: &Sysfs, run: &CommandRunner<'_>) -> Option<String> {
+    let binary = binary(fs, IP_BINARIES)?;
+    let exe = fs.resolve(binary).to_string_lossy().into_owned();
+    // A toybox multicall binary needs its own name as argv[0]; the plain `ip` symlink does not.
+    let args: Vec<&str> = if binary.ends_with("toybox") {
+        vec!["ip", "route", "get", "1.1.1.1"]
+    } else {
+        vec!["route", "get", "1.1.1.1"]
+    };
+    let text = run(&exe, &args, IP_TIMEOUT).ok()?;
+    route::parse_egress(&text)
 }
 
 /// Interface -> `addr/prefix` list.

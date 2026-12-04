@@ -37,6 +37,22 @@ pub struct Link {
     pub gateway: Option<String>,
 }
 
+/// The interface an `ip route get` answer would send a packet out of.
+///
+/// Android resolves routes by fwmark and `ip rule`, and the legacy `/proc/net/route` main table is
+/// **not** authoritative once two networks are up (measured 2026-12-04: Wi-Fi connected, cellular
+/// still up, main table pointing at the cellular interface). `ip route get` runs exactly the lookup
+/// an app's socket does, so it is the only honest answer to "which link is current".
+pub fn parse_egress(text: &str) -> Option<String> {
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    let position = fields.iter().position(|field| *field == "dev")?;
+    let iface = fields.get(position + 1)?.trim_end_matches(':');
+    if iface.is_empty() || iface.starts_with('(') {
+        return None;
+    }
+    Some(iface.to_string())
+}
+
 impl Link {
     /// No default route: airplane mode, or a device with no network at all.
     pub fn none() -> Self {

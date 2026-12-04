@@ -96,6 +96,10 @@ fun NetworkScreen(modifier: Modifier = Modifier) {
 @Composable
 private fun LinkCard(state: NetworkViewModel.UiState) {
     val values = state.values
+    // The verb's `ip route get` answer wins: on a multi-network device the legacy tables behind
+    // `values.link` can name the cellular interface while Wi-Fi carries the traffic.
+    val egress = state.egress
+    val kind = egress?.kind ?: values.link
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionLabel("当前链路")
         ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
@@ -106,11 +110,13 @@ private fun LinkCard(state: NetworkViewModel.UiState) {
             ) {
                 Column {
                     Text(
-                        linkName(values.link),
+                        linkName(kind),
                         style = MaterialTheme.typography.headlineMediumEmphasized,
                     )
                     Text(
-                        values.defaultIface?.let { "默认路由 · $it" } ?: "没有默认路由",
+                        egress?.let { "当前出口 · ${it.iface}" }
+                            ?: values.defaultIface?.let { "默认路由 · $it" }
+                            ?: "没有默认路由",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -127,7 +133,14 @@ private fun LinkCard(state: NetworkViewModel.UiState) {
                     )
                 }
             }
-            if (values.link == "vpn") {
+            if (egress != null && values.defaultIface != null && egress.iface != values.defaultIface) {
+                Text(
+                    "内核路由表与 legacy 主表不一致，以「当前出口」为准。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (kind == "vpn") {
                 Text(
                     "VPN 会接管默认路由：此时下方接口的流量计数仍按物理接口统计。",
                     style = MaterialTheme.typography.bodySmall,
