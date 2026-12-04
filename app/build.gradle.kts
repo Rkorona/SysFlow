@@ -24,9 +24,26 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
+    // Signing material lives outside the repo, in ~/.gradle/gradle.properties, under the standard
+    // Android Studio key names. Without those properties (CI, clean checkout) the release config is
+    // left unset and the build falls back to an unsigned APK instead of failing.
+    signingConfigs {
+        val storePath = providers.gradleProperty("RELEASE_STORE_FILE").orNull
+        if (storePath != null && file(storePath).exists()) {
+            create("release") {
+                storeFile = file(storePath)
+                storePassword = providers.gradleProperty("RELEASE_STORE_PASSWORD").orNull
+                keyAlias = providers.gradleProperty("RELEASE_KEY_ALIAS").orNull
+                keyPassword = providers.gradleProperty("RELEASE_KEY_PASSWORD").orNull
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Null when no keystore is configured: AGP then emits app-release-unsigned.apk.
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
