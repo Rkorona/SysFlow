@@ -6,20 +6,28 @@ and never runs in the background.
 
 Current module version: `v0.3.3` (`module/module.prop`).
 
-- Plan and decisions: [docs/development-plan.md](docs/development-plan.md)
+- Plan and progress: [docs/development-plan.md](docs/development-plan.md)
 - Protocol: [docs/protocol.md](docs/protocol.md)
 - Event system: [Root-owned open event journal + APK Room read-model cache](docs/event-system.md)
 - CPU paths and device notes: [docs/modules/cpu.md](docs/modules/cpu.md)
 - Battery paths and device notes: [docs/modules/battery.md](docs/modules/battery.md)
 - Wakelock paths and device notes: [docs/modules/wakelock.md](docs/modules/wakelock.md)
 - Memory paths, items and device notes: [docs/modules/mem.md](docs/modules/mem.md)
-- Memory module plan (delivery order and step record): [docs/mem-module-plan.md](docs/mem-module-plan.md)
-- Wakelock hardening record (P0–P3 fixes, completed): [docs/archive/wakelock-hardening-plan.md](docs/archive/wakelock-hardening-plan.md)
+- Display / refresh rate (implemented, device-accepted 2026-12-03):
+  [plan](docs/display-module-plan.md) · [device notes](docs/modules/display.md)
+- Wakelock hardening record (P0–P3 fixes, completed): [docs/modules/wakelock.md](docs/modules/wakelock.md)
 - WebUI scope: [docs/webui-console.md](docs/webui-console.md)
 
+In flight / upcoming (order in [docs/development-plan.md](docs/development-plan.md)):
+
+- Network: phase 1 telemetry + `network dns` implemented; Data Saver, traffic ranking, connections
+  and the firewall still design only:
+  [plan](docs/network-module-plan.md) · [device notes](docs/modules/network.md)
+- App manager (design only, starts after network P2): [design](docs/app-manager-module-plan.md)
+
 > There is no `docs/adr/` directory in this tree. Decisions that older notes call "ADR 0003/0005/0006"
-> are recorded inline in `docs/development-plan.md` (the "当前进度" section and §3) and in the
-> per-module documents; nothing links to an ADR file any more.
+> are recorded inline in `docs/protocol.md` and in the per-module documents; nothing links to an ADR
+> file any more.
 
 ## Layout
 
@@ -122,7 +130,7 @@ risk medium and the UI says so. See `docs/protocol.md` §3.18–§3.21 and `docs
   and the MGLRU switch.
 - **Tunables** (`risk: low`, persisted, drift-repaired): `mem.swappiness` and
   `mem.vfs_cache_pressure`. `dirty_*`, `min_free_kbytes` and zRAM reconfiguration are deliberately
-  not exposed (see `docs/mem-module-plan.md`).
+  not exposed (see `docs/modules/mem.md`).
 
 ```sh
 sysflow mem schema --pretty          # exactly what this kernel offers
@@ -167,8 +175,7 @@ action cannot affect boot, drift or safe mode. Every executed action also writes
 `process_action` event to the module-owned journal (`docs/event-system.md`), which the APK shows in
 its event screens. The APK list page tunes its own cadence: the poll interval (1–10 s) and the
 silent-poll sample window (200–2000 ms, clamped by the module) are adjustable from the tune entry in
-the list header and saved on the device. See `docs/protocol.md` §3.25, `docs/process-module-plan.md`
-and `docs/modules/process.md`.
+the list header and saved on the device. See `docs/protocol.md` §3.25 and `docs/modules/process.md`.
 
 ## Storage module
 
@@ -193,7 +200,60 @@ The tunables apply to the **physical** device behind `/data` (resolved through
 `/sys/block/<dm>/slaves/`), because device-mapper nodes have no I/O scheduler. Values are validated
 against the kernel's own option list before writing, read back, and dropped at boot if this kernel no
 longer accepts them. `storage usage` is time-bounded and reports `partial:true` rather than freezing.
-See `docs/protocol.md` §3.26, `docs/storage-module-plan.md` and `docs/modules/storage.md`.
+See `docs/protocol.md` §3.26 and `docs/modules/storage.md`.
+
+
+## Display module
+
+`core/sysflow-modules/src/display/` ships six items (two read-only, four writable), the `display` verbs
+(`probe`, `info`, `brightness`), two events and a 5-minute history; the APK has a 显示管理 page.
+Design and delivery record: [docs/display-module-plan.md](docs/display-module-plan.md); measurements:
+[docs/modules/display.md](docs/modules/display.md).
+
+```sh
+sysflow display get                    # every item's current value
+sysflow display set '{"display.screen_timeout_ms":60000}'
+sysflow display set '{"display.peak_refresh_rate":120,"display.min_refresh_rate":80}'
+sysflow display brightness 50          # verb: 50 % (takes over from auto-brightness)
+sysflow display info                   # panel geometry, rates, raw backlight nodes, brightness detail
+sysflow display probe --pretty         # hidden diagnostics: settings timings, dumpsys mode lines
+```
+
+Both read paths fork a helper binary, so each is served from an on-disk cache (settings 60 s,
+display dump 30 s): measured on the reference device, a cold `display get` runs exactly two commands
+(`settings list system` and `dumpsys display`) and a warm one runs none, which is what keeps the 2 s
+`snapshot` poll fork-free.
+
+**Brightness is the settings value, not the backlight node.** On the reference device the node reports
+119/12750 (0.9 %) while the framework reports about 5 %: the panel runs through a vendor nits curve, so
+the raw node is monotonic but not linear. `display.brightness_pct` is therefore
+`round(screen_brightness / 255 * 100)`, and the raw node stays a diagnostic in `display info`. Colour
+mode and night mode are deliberately absent: `cmd display`, `cmd uimode` and `cmd color_display` do
+not exist on the measured ROM. Measurements and the full path matrix: [docs/modules/display.md](docs/modules/display.md).
+
+## Network module
+
+`core/sysflow-modules/src/network/` ships phase 1 telemetry — five read-only items
+(`network.rx_kb`/`tx_kb`, `network.link`, `network.default_iface`, `network.tcp_established`), the
+`network interfaces` verb, a 5-minute history and the link-change event — plus phase 2 step 4,
+`network dns`. The APK has a 网络 page with a Private DNS card (mode chips, hostname field, a
+`mismatch` note when the ROM keeps its own value).
+
+```sh
+sysflow network get                     # counters, link, default iface, established sockets
+sysflow network interfaces              # address list (one `ip` fork, never cached)
+sysflow network dns                     # Private DNS mode + hostname (60 s cache)
+sysflow network dns set --mode hostname --hostname dns.example.com
+sysflow network probe --pretty           # hidden diagnostics: settings / cmd / dumpsys / iptables probe
+```
+
+Everything in `snapshot` is a file read (`/proc/net/dev`, `/proc/net/route`, `/proc/net/tcp{,6}`,
+`/sys/class/net`), so the 2 s poll forks nothing. Private DNS is a verb because Android persists it:
+the write is a two-key transaction (specifier first, then mode, rolled back if the mode write fails),
+verified by a cold read-back that reports `mismatch: true` when the ROM ignores the change. Data
+Saver, the per-UID traffic ranking, the connection list and the per-app firewall are still design
+only. Design and phases: [docs/network-module-plan.md](docs/network-module-plan.md); device notes:
+[docs/modules/network.md](docs/modules/network.md).
 
 ## Adaptive control and enforcement
 
@@ -255,13 +315,15 @@ pure UI, no background service. The `SysFlowClient` calls the CLI envelope. Scre
 | screen | notes |
 |---|---|
 | 总览 Overview | device status cards, recent system activity, runtime status |
-| 模块 Module hub | CPU, battery, wakelock, memory, storage, process (enabled by `caps`) |
+| 模块 Module hub | CPU, battery, wakelock, memory, storage, process, display, network (enabled by `caps`) |
 | CPU | core matrix, per-cluster range/governor, plus 自适应性能管理 / 熄屏管理 / 进程组 sub-pages |
 | 电池 Battery | wavy charge meter, live electrical readings, 24 h curve, health, per-app ranking |
 | 唤醒锁 Wakelock | 唤醒源 / 应用 / 持锁 tabs, AppOps switches, protected list |
 | 内存 Memory | available memory hero, composition bar, swap/zRAM, PSI curve, per-app ranking, tunables |
 | 储存 Storage | capacity / partitions, live IO + history curve, scheduler & read-ahead, TRIM, bounded usage analysis |
 | 进程 Process | searchable/sortable list, detail, one-shot stop/oom/renice and experimental cpuset/freeze |
+| 显示 Display | brightness slider (writes on release), refresh-rate window, screen timeout, panel info, 24 h brightness curve |
+| 网络 Network | link state, interface list with counters/addresses, established sockets, 24 h traffic curve |
 | 系统事件 Events | Room-backed filterable, paginated history |
 | 设置 + 诊断与日志 | boot/daemon configuration, safe mode, recovery, diagnostics |
 
@@ -269,6 +331,27 @@ pure UI, no background service. The `SysFlowClient` calls the CLI envelope. Scre
 ANDROID_HOME=$ANDROID_SDK_ROOT ./gradlew :app:assembleDebug
 # app/build/outputs/apk/debug/app-debug.apk
 ```
+
+### Release signing
+
+Release signing material is never committed. Put it in `~/.gradle/gradle.properties` under the
+standard Android Studio key names:
+
+```properties
+RELEASE_STORE_FILE=/path/to/release.jks
+RELEASE_STORE_PASSWORD=...
+RELEASE_KEY_ALIAS=...
+RELEASE_KEY_PASSWORD=...
+```
+
+```sh
+./gradlew :app:assembleRelease   # app/build/outputs/apk/release/app-release.apk
+apksigner verify app/build/outputs/apk/release/app-release.apk
+```
+
+When `RELEASE_STORE_FILE` is unset or does not point at an existing keystore, the release variant is
+configured without a signing config and AGP produces `app-release-unsigned.apk` — the build still
+succeeds, so check the output file name (or run `./gradlew :app:signingReport`) before shipping.
 
 ## Build the module zip
 

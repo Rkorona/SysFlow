@@ -326,6 +326,60 @@ class SysFlowClient(private val root: RootExecutor) {
         return parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
     }
 
+    /** Panel geometry, raw backlight nodes and the brightness detail from `display info`. */
+    suspend fun displayInfo(): JsonObject =
+        parseEnvelope<JsonObject>(run("display", "info")).jsonObject
+
+    /**
+     * Set the panel brightness on the 1..100 scale. A verb, not a persisted item, so it takes the
+     * write lock but never touches `config.json`.
+     */
+    suspend fun displayBrightness(pct: Int, keepAuto: Boolean = false): JsonObject = writeMutex.withLock {
+        val args = buildList {
+            add("display")
+            add("brightness")
+            add(pct.toString())
+            if (keepAuto) add("--keep-auto")
+        }
+        parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
+    /**
+     * Interface list with state, per-interface counters and addresses (protocol §3.29).
+     *
+     * A verb, not a snapshot item: the address list costs one `ip` fork. The module never caches it,
+     * because an address list is wrong the moment the device changes network.
+     */
+    suspend fun networkInterfaces(): JsonObject =
+        parseEnvelope<JsonObject>(run("network", "interfaces")).jsonObject
+
+    /**
+     * Private DNS mode and hostname (protocol §3.29). A verb, not an item: Android already persists
+     * both settings, so SysFlow never replays them. The module answers from a 60 s cache.
+     */
+    suspend fun networkDns(): JsonObject =
+        parseEnvelope<JsonObject>(run("network", "dns")).jsonObject
+
+    /**
+     * Write Private DNS. `hostname` is only meaningful with mode `hostname`; the module writes the
+     * specifier first, rolls it back if the mode write fails, and answers `mismatch: true` when the
+     * ROM ignored the change.
+     */
+    suspend fun networkDnsSet(mode: String, hostname: String? = null): JsonObject = writeMutex.withLock {
+        val args = buildList {
+            add("network")
+            add("dns")
+            add("set")
+            add("--mode")
+            add(mode)
+            if (hostname != null) {
+                add("--hostname")
+                add(hostname)
+            }
+        }
+        parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
     suspend fun set(module: String, payload: JsonObject, persist: Boolean): ApplyResult =
         writeMutex.withLock {
             val args = buildList {

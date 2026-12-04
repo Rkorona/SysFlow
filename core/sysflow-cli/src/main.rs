@@ -3,9 +3,15 @@ use std::process::exit;
 
 mod battery_apps;
 mod battery_health;
+mod display_brightness;
+mod display_info;
+mod display_probe;
 mod mem_apps;
 mod mem_breakdown;
 mod mem_probe;
+mod network_dns;
+mod network_interfaces;
+mod network_probe;
 mod process_actions;
 mod process_get;
 mod process_list;
@@ -334,6 +340,19 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         "usage" if module == "storage" => storage_usage::run(reg, rest),
         "trim" if module == "storage" => storage_trim::run(reg, rest),
         "probe" if module == "storage" => storage_probe::run(reg),
+        // Hidden Step 1 diagnostic for the display module (backlight nodes, settings timings and
+        // the raw `dumpsys display` mode lines).
+        "probe" if module == "display" => display_probe::run(reg),
+        "info" if module == "display" => display_info::run(reg),
+        // The one verb in this module: brightness is a knob, not a persisted setting.
+        "brightness" if module == "display" => display_brightness::run(reg, rest),
+        // Network phase 1: the interface list (one `ip` fork, never cached) and the hidden Step 1
+        // diagnostic. Everything else lives in `snapshot` as plain file reads.
+        "interfaces" if module == "network" => network_interfaces::run(reg),
+        // Private DNS (P2 Step 4): a two-key settings transaction with a cold read-back, so a
+        // verb rather than a snapshot item.
+        "dns" if module == "network" => network_dns::run(reg, rest),
+        "probe" if module == "network" => network_probe::run(reg),
         "health" if module == "battery" => battery_health::run(reg, rest.contains(&"--refresh")),
         "apps" if module == "battery" => {
             let limit = flag_value(rest, "--limit")

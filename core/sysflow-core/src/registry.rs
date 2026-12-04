@@ -475,6 +475,29 @@ impl Registry {
         }
         let schema = m.schema();
         schema.validate_request(&req)?;
+        // A `persist: false` item is not SysFlow's to own: the value belongs to Android (a system
+        // setting), to the kernel (a transient state) or is a runtime trigger such as
+        // `cpu.screen_off_active`. Storing one would be replayed by `apply-boot` and would silently
+        // override whatever the system did afterwards, so the combination is refused instead of
+        // being written and quietly forgotten. The same item without `--persist` still applies.
+        if persist {
+            let ephemeral: Vec<String> = req
+                .keys()
+                .filter(|key| {
+                    schema
+                        .items
+                        .iter()
+                        .any(|item| &item.id == *key && !item.persist)
+                })
+                .cloned()
+                .collect();
+            if !ephemeral.is_empty() {
+                return Err(Error::invalid_arg(format!(
+                    "--persist is not supported for {}: the item is declared persist:false",
+                    ephemeral.join(", ")
+                )));
+            }
+        }
         let changed_keys = req.keys().cloned().collect::<Vec<_>>();
         let all_ephemeral = req.keys().all(|k| {
             schema
@@ -878,5 +901,160 @@ impl Registry {
             }
         }
         Ok(json!({ "reset": done, "errors": errors }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::module::Caps;
+    use crate::schema::{Risk, SchemaItem};
+    use crate::sysfs::Sysfs;
+
+    /// One persistable item plus one runtime trigger (persist:false), so the --persist guard can be
+    /// exercised without a device and without the host-only mock module.
+    struct EphemeralModule {
+        runtime: Mutex<bool>,
+    }
+
+    impl EphemeralModule {
+        fn new() -> Self {
+            EphemeralModule {
+                runtime: Mutex::new(false),
+            }
+        }
+
+        fn runtime(&self) -> bool {
+            *self.runtime.lock().expect("runtime lock")
+        }
+    }
+
+    impl Module for EphemeralModule {
+        fn id(&self) -> &'static str {
+            "eph"
+        }
+
+        fn probe(&self) -> Caps {
+            Caps::supported(&["steady", "runtime"])
+        }
+
+        fn schema(&self) -> Schema {
+            Schema {
+                module: "eph".to_string(),
+                supported: true,
+                items: vec![
+                    SchemaItem::new("eph.steady", ItemType::Bool)
+                        .risk(Risk::Low)
+                        .persist(true),
+                    SchemaItem::new("eph.runtime", ItemType::Bool)
+                        .risk(Risk::Low)
+                        .persist(false),
+                ],
+            }
+        }
+
+        fn collect(&self, keys: Option<&[String]>) -> Result<Value> {
+            let mut out = Map::new();
+            out.insert("eph.steady".into(), json!(true));
+            out.insert("eph.runtime".into(), json!(self.runtime()));
+            if let Some(keys) = keys {
+                out.retain(|key, _| keys.iter().any(|wanted| wanted == key));
+            }
+            Ok(Value::Object(out))
+        }
+
+        fn apply(&self, req: &Map<String, Value>) -> Result<ApplyResult> {
+            if let Some(value) = req.get("eph.runtime").and_then(Value::as_bool) {
+                *self.runtime.lock().expect("runtime lock") = value;
+            }
+            let current = self.collect(None)?;
+            let current = current.as_object().cloned().unwrap_or_default();
+            let applied: Map<String, Value> = req
+                .keys()
+                .filter_map(|key| current.get(key).map(|value| (key.clone(), value.clone())))
+                .collect();
+            Ok(ApplyResult::from_readback(req, applied))
+        }
+    }
+
+    fn registry(name: &str) -> (Registry, PathBuf) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sysflow-registry-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let ctx = Ctx {
+            data_dir: dir.clone(),
+            module_dir: dir.join("moddir"),
+            sysfs: Sysfs::new(dir.join("sys")),
+        };
+        let modules: Vec<Box<dyn Module>> = vec![Box::new(EphemeralModule::new())];
+        (Registry::new(ctx, modules), dir)
+    }
+
+    #[test]
+    fn persisting_a_runtime_trigger_is_rejected() {
+        let (reg, _dir) = registry("reject");
+        let err = reg
+            .set("eph", json!({ "eph.runtime": true }), true)
+            .expect_err("persist must be refused");
+        assert_eq!(err.code, ErrorCode::InvalidArg);
+        assert!(
+            err.msg.contains("eph.runtime"),
+            "unexpected message: {}",
+            err.msg
+        );
+        assert!(
+            reg.store().load().unwrap().modules.is_empty(),
+            "a rejected persist must not write config"
+        );
+    }
+
+    #[test]
+    fn a_mixed_request_is_rejected_as_a_whole() {
+        let (reg, _dir) = registry("mixed");
+        let err = reg
+            .set(
+                "eph",
+                json!({ "eph.steady": true, "eph.runtime": true }),
+                true,
+            )
+            .expect_err("one ephemeral key must refuse the whole request");
+        assert_eq!(err.code, ErrorCode::InvalidArg);
+        let keys = vec!["eph.runtime".to_string()];
+        let current = reg.get("eph", Some(&keys)).unwrap();
+        assert_eq!(
+            current["eph.runtime"],
+            json!(false),
+            "nothing may be applied"
+        );
+        assert!(reg.store().load().unwrap().modules.is_empty());
+    }
+
+    #[test]
+    fn runtime_triggers_still_apply_without_persist() {
+        let (reg, _dir) = registry("temporary");
+        let ok = reg
+            .set("eph", json!({ "eph.runtime": true }), false)
+            .unwrap();
+        assert_eq!(ok["applied"]["eph.runtime"], json!(true));
+        assert_eq!(ok["mismatch"], json!([]));
+        assert!(reg.store().load().unwrap().modules.is_empty());
+    }
+
+    #[test]
+    fn persistable_items_still_persist() {
+        let (reg, _dir) = registry("steady");
+        let ok = reg.set("eph", json!({ "eph.steady": true }), true).unwrap();
+        assert_eq!(ok["mismatch"], json!([]));
+        let cfg = reg.store().load().unwrap();
+        assert_eq!(cfg.modules["eph"]["eph.steady"], json!(true));
     }
 }

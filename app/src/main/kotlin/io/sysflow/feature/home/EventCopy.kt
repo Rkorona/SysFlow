@@ -52,6 +52,7 @@ private val moduleLabels = mapOf(
     "process" to "进程管理",
     "proc" to "进程管理",
     "wakelock" to "唤醒锁",
+    "network" to "网络",
     "mock" to "模拟模块",
 )
 
@@ -62,6 +63,7 @@ private val moduleTones = mapOf(
     "storage" to ModuleTone.MEMORY,
     "io" to ModuleTone.MEMORY,
     "display" to ModuleTone.MEMORY,
+    "network" to ModuleTone.MEMORY,
     "system" to ModuleTone.POWER,
     "battery" to ModuleTone.POWER,
     "wakelock" to ModuleTone.POWER,
@@ -76,6 +78,10 @@ private val eventLabels = mapOf(
     "mem_setting_contested" to "内存设置被反复改回",
     "storage_low_space" to "储存空间不足",
     "storage_space_recovered" to "储存空间已恢复",
+    "display_refresh_rate_changed" to "刷新率窗口已变更",
+    "display_brightness_mode_changed" to "自动亮度已变更",
+    "network_link_changed" to "网络连接已切换",
+    "network_dns_changed" to "私有 DNS 已变更",
     "settings_applied" to "设置已更新",
     "settings_partially_applied" to "设置部分生效",
     "settings_apply_failed" to "设置写入失败",
@@ -254,6 +260,18 @@ fun activityDetail(event: SystemEventEntity): String {
             val hours = meta.number("suppress_s")?.div(3600.0)?.roundPercent()?.takeIf { it > 0 } ?: 6L
             "系统反复把 $name 改回$live，已暂停重新应用 $hours 小时"
         }
+        "network_link_changed" -> {
+            val before = linkName(meta.string("link_before"))
+            val after = linkName(meta.string("link_after"))
+            val iface = meta.string("iface_after")
+            if (iface != null) "$before → $after（$iface）" else "$before → $after"
+        }
+        "network_dns_changed" -> {
+            val before = dnsModeName(meta.string("mode_before"))
+            val after = dnsModeName(meta.string("mode_after"))
+            val host = meta.string("hostname_after")
+            if (host != null) "$before → $after（$host）" else "$before → $after"
+        }
         "process_action" -> processActionDetail(meta, event.message)
         else -> event.message
     }
@@ -360,6 +378,29 @@ private fun psiDetail(meta: JsonObject): String {
     meta.number("available_kb")?.div(1_048_576.0)?.roundPercent()?.let { parts.add("可用 $it GB") }
     meta.number("swap_used_kb")?.div(1_048_576.0)?.roundPercent()?.let { parts.add("swap $it GB") }
     return if (parts.isEmpty()) "" else "（${parts.joinToString("，")}）"
+}
+
+/**
+ * Chinese name for a `network.link` value (protocol §3.29). Unknown values are shown as-is
+ * instead of being hidden: a value the app does not know is a fact worth seeing.
+ */
+internal fun dnsModeName(mode: String?): String = when (mode) {
+    "off" -> "关闭"
+    "opportunistic" -> "自动（机会式）"
+    "hostname" -> "指定主机名"
+    null -> "未设置"
+    else -> mode
+}
+
+internal fun linkName(kind: String?): String = when (kind) {
+    "wifi" -> "Wi-Fi"
+    "mobile" -> "移动数据"
+    "ethernet" -> "以太网"
+    "vpn" -> "VPN"
+    "none" -> "无连接"
+    "unknown" -> "未知链路"
+    null -> "未知链路"
+    else -> kind
 }
 
 private fun processActionDetail(meta: JsonObject, fallback: String): String {

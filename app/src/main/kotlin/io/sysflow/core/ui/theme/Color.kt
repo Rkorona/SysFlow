@@ -147,6 +147,8 @@ data class ModuleTones(
     val storage: ModuleTone,
     val process: ModuleTone,
     val wakelock: ModuleTone,
+    val display: ModuleTone,
+    val network: ModuleTone,
 ) {
     fun forModule(id: String): ModuleTone? = when (id) {
         "cpu" -> cpu
@@ -155,6 +157,8 @@ data class ModuleTones(
         "storage" -> storage
         "process" -> process
         "wakelock" -> wakelock
+        "display" -> display
+        "network" -> network
         else -> null
     }
 }
@@ -199,6 +203,8 @@ internal val LightModuleTones = ModuleTones(
     storage = lightTone(0xFF6B4FA0, 0xFFD5BEFF, 0xFFFFD76A, 0xFF4F3787, 0xFFE9DDFF, 0xFF22005D),
     process = lightTone(0xFFA23B5E, 0xFFFFB1C8, 0xFFFFE08A, 0xFF80274A, 0xFFFFD9E2, 0xFF3E001D),
     wakelock = lightTone(0xFF5C6A00, 0xFFD2E26A, 0xFFFFD0C2, 0xFF464F00, 0xFFDDE98F, 0xFF191E00),
+    display = lightTone(0xFF00628B, 0xFFC4E7FF, 0xFFFFD76A, 0xFF004C6E, 0xFFD3ECFF, 0xFF001E2F),
+    network = lightTone(0xFF006874, 0xFF91D9E5, 0xFFFFD76A, 0xFF004F58, 0xFFCDE8EE, 0xFF001F24),
 )
 
 internal val DarkModuleTones = ModuleTones(
@@ -208,6 +214,8 @@ internal val DarkModuleTones = ModuleTones(
     storage = darkTone(0xFF4E3A82, 0xFFE9DDFF, 0xFFD0BCFF, 0xFFEFC16F, 0xFFD0BCFF, 0xFF381E72, 0xFF4D3E7D, 0xFFE9DDFF),
     process = darkTone(0xFF7A2A47, 0xFFFFD9E2, 0xFFFFB1C8, 0xFFEFC16F, 0xFFFFB1C8, 0xFF5E1133, 0xFF6A3248, 0xFFFFD9E2),
     wakelock = darkTone(0xFF4A5200, 0xFFE1EC9A, 0xFFC9D668, 0xFFFFB4A6, 0xFFC9D668, 0xFF2F3300, 0xFF454B1B, 0xFFE1EC9A),
+    display = darkTone(0xFF004C6E, 0xFFC4E7FF, 0xFF8ACDFF, 0xFFEFC16F, 0xFF8ACDFF, 0xFF001E2F, 0xFF00455F, 0xFFC4E7FF),
+    network = darkTone(0xFF004F58, 0xFFB4EBF4, 0xFF82D4E3, 0xFFEFC16F, 0xFF82D4E3, 0xFF003640, 0xFF1D4A52, 0xFFB4EBF4),
 )
 
 /** Extra semantic colors for device telemetry states beyond the standard M3 roles. */

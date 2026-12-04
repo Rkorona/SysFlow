@@ -3,8 +3,10 @@
 
 pub mod battery;
 pub mod cpu;
+pub mod display;
 pub mod mem;
 pub mod mock;
+pub mod network;
 pub mod process;
 pub mod storage;
 pub mod wakelock;
@@ -21,6 +23,12 @@ pub fn builtin(ctx: &Ctx) -> Vec<Box<dyn Module>> {
             ctx.data_dir.join("state"),
         )),
         Box::new(battery::BatteryModule::new(ctx.sysfs.clone())),
+        // Step 3: read-only items (brightness, current refresh rate) plus the diagnostics. The
+        // state dir holds the two on-disk caches (settings 60 s, display dump 30 s).
+        Box::new(
+            display::DisplayModule::new(ctx.sysfs.clone())
+                .with_state_dir(ctx.data_dir.join("state")),
+        ),
         Box::new(wakelock::WakelockModule::new(
             ctx.sysfs.clone(),
             ctx.data_dir.join("state"),
@@ -30,6 +38,12 @@ pub fn builtin(ctx: &Ctx) -> Vec<Box<dyn Module>> {
             ctx.data_dir.join("state"),
         )),
         Box::new(process::ProcessModule::new(ctx.sysfs.clone())),
+        // Phase 1 (telemetry): read-only items plus the `interfaces` / `probe` verbs. The state dir
+        // holds `network.json`, the history baseline and the last seen link.
+        Box::new(network::NetworkModule::with_state_dir(
+            ctx.sysfs.clone(),
+            ctx.data_dir.join("state"),
+        )),
         Box::new({
             let storage = storage::StorageModule::with_state_dir(
                 ctx.sysfs.clone(),

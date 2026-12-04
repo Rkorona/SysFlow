@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +43,10 @@ fun ModuleHubScreen(
     onOpenProcess: () -> Unit = {},
     storageReady: Boolean = false,
     onOpenStorage: () -> Unit = {},
+    displayReady: Boolean = false,
+    onOpenDisplay: () -> Unit = {},
+    networkReady: Boolean = false,
+    onOpenNetwork: () -> Unit = {},
 ) {
     val cpuReady = caps.modules["cpu"]?.supported == true
     val batterySupported = batteryReady || caps.modules["battery"]?.supported == true
@@ -48,6 +54,8 @@ fun ModuleHubScreen(
     val memSupported = memReady || caps.modules["mem"]?.supported == true
     val processSupported = processReady || caps.modules["process"]?.supported == true
     val storageSupported = storageReady || caps.modules["storage"]?.supported == true
+    val displaySupported = displayReady || caps.modules["display"]?.supported == true
+    val networkSupported = networkReady || caps.modules["network"]?.supported == true
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
@@ -108,6 +116,26 @@ fun ModuleHubScreen(
                         ready = storageSupported,
                         tone = MaterialTheme.sysFlowColors.tones.storage,
                         onClick = if (storageSupported) onOpenStorage else null,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModuleFeatureCard(
+                        modifier = Modifier.weight(1f),
+                        title = "显示管理",
+                        subtitle = "亮度 · 刷新率 · 面板",
+                        icon = Icons.Rounded.BrightnessMedium,
+                        ready = displaySupported,
+                        tone = MaterialTheme.sysFlowColors.tones.display,
+                        onClick = if (displaySupported) onOpenDisplay else null,
+                    )
+                    ModuleFeatureCard(
+                        modifier = Modifier.weight(1f),
+                        title = "网络管理",
+                        subtitle = "链路 · 接口 · 流量",
+                        icon = Icons.Rounded.Wifi,
+                        ready = networkSupported,
+                        tone = MaterialTheme.sysFlowColors.tones.network,
+                        onClick = if (networkSupported) onOpenNetwork else null,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -1,6 +1,7 @@
 //! SysFlow core: protocol envelope, error codes, schema, config, safe mode,
 //! module trait and the registry that the CLI drives.
 
+pub mod backlight;
 pub mod batterystats;
 pub mod cache;
 pub mod command;

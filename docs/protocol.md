@@ -67,6 +67,7 @@ sysflow wakelock wakeup [--refresh]
 sysflow mem apps [--limit N] [--refresh]
 sysflow mem breakdown [--refresh]
 sysflow mem probe
+sysflow display probe
 sysflow apply-boot [--no-delay]
 sysflow boot-confirm
 sysflow boot status | configure [--enabled true|false] [--delay <seconds>]
@@ -86,12 +87,20 @@ sysflow log [--tail 200]
 `enforce` and `daemon run` are hidden commands (they are the daemon's own entry points, not user
 operations), and `mem probe` is a hidden developer diagnostic whose output may change: it prints the
 raw readings of every memory source plus the module's own include/hide decision, and is not part of
-the stable contract.
+the stable contract. `display probe` is the same kind of scaffolding: it exists so the display path
+matrix can be filled from a real device, and it will be dropped once the items land (§3.27).
 
 The per-module *verbs* above (`battery apps|health`, `wakelock held|apps|wakeup`,
 `mem apps|breakdown|probe`) are not schema items. Each one crosses into the Java system server or
 walks `/proc`, so it is an explicit on-demand call with its own 60 s cache rather than something a
 client can put in a 2 s snapshot poll.
+
+Sections §3.27–§3.29 describe modules that were **designed before they were implemented**. Their
+module ids, item ids, verbs and feature strings are frozen, so a client can be written against them,
+but a client must treat every id that is not present in `caps` / `<module> schema` as `unsupported`.
+§3.27 (display) ships all six items, the three verbs, events and the APK page, and passed device
+acceptance on 2026-12-03; §3.29 (network) ships phase 1 (telemetry) and `network dns`; §3.28 (app
+manager) ships nothing yet.
 
 ### 3.1 version
 
@@ -240,6 +249,12 @@ before anything is written. The reply is the **read-back** state, not an echo:
   (such as `cpu.max_freq`, `cpu.min_freq`, and `cpu.cpuset.*`), ensuring user static limits
   remain persisted even under temporary live capping or kernel drift. `apply-boot` re-applies
   the saved requests at boot.
+- `--persist` is rejected with `invalid_arg` when the request names an item declared
+  `persist: false`: such a value belongs to Android (a system setting), to the kernel (a transient
+  state) or is a runtime trigger such as `cpu.screen_off_active`. SysFlow keeps no second copy,
+  so there is nothing to replay at boot and drift repair must not fight the owner of the value.
+  The same item without `--persist` still applies and is simply not remembered; a request that
+  mixes both kinds is refused as a whole instead of persisting half of it.
 - Before the first change to an item, its current value is saved as the default snapshot.
 - `set` fails with `safe_mode` while safe mode is on. The out-of-band rescue marker does **not** block
   `set`: manual tuning stays available while automatic writes are paused (§3.13).
@@ -961,9 +976,8 @@ time since the last charge", from the `All partial wake locks:` section of
 
 ### 3.22 Memory module (`mem.*`)
 
-> **Status: implemented — telemetry (M3a) and tunables (M3b).** Steps 0–8 of
-> `docs/mem-module-plan.md` are done; only the deferred zRAM reconfiguration (Step 9) and device
-> acceptance remain. Ids, units and shapes are frozen and confirmed against a device probe
+> **Status: implemented — telemetry (M3a) and tunables (M3b).** Steps 0–8 are done; only the
+> deferred zRAM reconfiguration (Step 9) and device acceptance remain. Ids, units and shapes are frozen and confirmed against a device probe
 > (`docs/modules/mem.md`); `snapshot` and `get` return every item below that the device offers, and
 > `set` accepts the two tunables. Device timings and the event-noise thresholds are still the
 > unverified part.
@@ -1374,7 +1388,7 @@ Protected targets are rejected with:
 ```
 
 The check order is: `pid ≤ 2` → kernel thread → `uid < 10000` → package denylist → SysFlow itself
-(`docs/process-module-plan.md`〈保护名单〉). Protection is evaluated against the **current** process
+(§3.25 〈保护名单〉). Protection is evaluated against the **current** process
 state, and a package action whose expansion contains any protected PID is rejected without writing
 anything. A vanished target is `invalid_arg` with `detail.gone:true`; an out-of-range value is
 `invalid_arg` with `detail.range:[min,max]`.
@@ -1547,6 +1561,331 @@ The first sample after a boot (or after a counter regression) omits the delta se
 writing `0`. Events: `storage_low_space` (warning, category `space`) when `/data` crosses **90 %**
 used, and `storage_space_recovered` (info) when it falls to **85 %** or below; both are deduped and
 hysteretic so a bar hovering at the line does not emit every five minutes.
+
+### 3.27 Display module (`display.*`) — implemented and device-accepted
+
+> **Status: implemented (2026-11-28 → 2026-11-29), measured on two device runs (Samsung,
+> Android 16, 1440x3120) and accepted on the device (2026-12-03).** Six items (two read-only, four
+> writable), the `display` verbs (`probe`, `info`, `brightness`), the two events and the 5-minute
+> history all ship, and the APK has a 显示管理 page. Design: `docs/display-module-plan.md`;
+> measurements and the acceptance record: `docs/modules/display.md`.
+
+The module id is `display`, the id the daemon already uses for its screen-transition events, so
+existing `display` events keep their meaning. It participates in `snapshot`, and both read paths are
+answered from on-disk caches so a 2 s poll does not fork: measured cold 2 commands (one
+`settings list system` + one `dumpsys display`), warm 0 commands.
+
+#### Implemented now: `display probe`
+
+Hidden developer diagnostic, not part of the stable contract (§3). It dumps the backlight nodes, times
+each `settings get` the module will need, shows the raw `dumpsys display` mode lines, and records
+which `cmd` services and `wm` exist, so the device matrix is filled from measurements instead of
+guesses:
+
+```json
+{"v":1,"ok":true,"data":{
+  "backlight":{"nodes":[{"name":"panel0-backlight","raw":812,"max":2047,"pct":40}],
+               "chosen":"panel0-backlight","pct":40},
+  "settings":{"supported":false,"reads":{}},
+  "dumpsys_display":{"ok":false,"error":"dumpsys not found"},
+  "cmd":{"available":false},
+  "wm":{"available":false},
+  "notes":["no settings binary: the settings-backed items cannot land on this ROM"]}}
+```
+
+Every block is failure tolerant: a missing binary or an unexpected OEM format only makes its own block
+report the problem and add a `notes` entry, never fails the probe. `settings` reports one
+`{"raw": …, "ms": …}` (or `{"error": …, "ms": …}`) per key, plus the timing of the batched
+`settings list system` alternative, because whether five forks fit the 30 s cache is decided from
+those numbers.
+
+It also carries the three fields that identify which setting actually holds the refresh policy
+(`settings.related_keys` — every refresh/rate/display/screen key, from the same listing;
+`dumpsys_display.device_info` and `.mode_specs` — those two lines unclipped to 2000 characters). They
+were added because the reference device's "maximum 80 Hz" choice does not appear in
+`peak_refresh_rate`, so the effective key has to be measured rather than assumed.
+
+#### Items
+
+| item | type | persist | meaning |
+|---|---|---|---|
+| `display.brightness_pct` | readonly | — | brightness the user sees: `round(screen_brightness / 255 * 100)`, 0..100 |
+| `display.current_refresh_rate` | readonly | — | Hz of the mode `mActiveModeId` points at |
+| `display.screen_timeout_ms` | int_enum | **false** | 15 s … 30 min, written to `screen_off_timeout` |
+| `display.auto_brightness` | bool | **false** | written to `screen_brightness_mode` (1 = auto) |
+| `display.peak_refresh_rate` | int_range | **false** | 24..240 Hz, written to `peak_refresh_rate` |
+| `display.min_refresh_rate` | int_range | **false** | 24..240 Hz, written to `min_refresh_rate` |
+
+**Why `brightness_pct` comes from settings and not from the backlight node.** On the reference device
+the node reports `119 / 12750` (0.9 %) while the framework reports `Display Brightness=0.0464` and
+`screen_brightness=13` (~5 % of 255). The panel is driven through a vendor nits curve
+(`mMinimumBrightnessCurve`), so the raw node is monotonic but **not linear** and must not be shown as
+a percentage. The raw nodes stay available in `display info` for diagnostics.
+
+**Writing.** `get` answers for every item the schema offers, including the current value of
+the four writable ones, so a client can draw a control without a second call. `set` validates, writes
+`settings put system <key> <value>`, then reads the value back **without** the settings cache and answers
+with the read-back (never an echo). `--persist` is rejected (§3.7): Android owns these values, so SysFlow
+keeps no copy, replays nothing at boot and never repairs drift on them.
+
+- Refresh rates are floats in the settings database (`120.0`) and integers in the item; the read-back is
+  compared numerically, so a request for 120 is satisfied by `120.0`.
+- **A stock device has neither key set**: `settings get` answers the literal string `"null"`,
+  which the module treats as "absent" and omits from `get`. Two device runs show the keys appearing
+  (`120.0` / `80.0`, mode-spec floor 80) and disappearing (floor 60) together with the customisation, so
+  the AOSP meaning holds on that ROM; a ROM that ignores them still surfaces a `mismatch` instead of a
+  fake success. `display probe` reports `settings.related_keys`, the full `DisplayDeviceInfo` and
+  `mDisplayModeSpecs` lines so the same question can be answered on another device.
+- `min_refresh_rate` may not exceed `peak_refresh_rate`, judged against the requested value or the
+  current one when only one side changes; the write order is peak then min so the floor never
+  transiently exceeds the ceiling.
+- A failed write rolls the already-written keys back to their previous raw values. A key that was
+  unset before cannot be restored and is left alone.
+
+`display.color_mode` / `night_mode` are **not part of the module**: `cmd display`, `cmd uimode` and
+`cmd color_display` do not exist on the measured ROM (all three exit 255), so there would be nothing
+honest to expose.
+
+Verbs: `display probe` (hidden), `display info`, `display brightness <pct> [--keep-auto]`.
+Planned: `display state`.
+
+#### `display brightness <pct> [--keep-auto]`
+
+```json
+{"v":1,"ok":true,"data":{"requested_pct":50,"applied_pct":50,"raw":128,"scale":255.0,
+  "auto_brightness_before":true,"auto_brightness_after":false,"ms":53}}
+```
+
+A verb, not an item: brightness is the knob of the moment, and persisting it would make the daemon
+fight the user every time they touch the system slider. Consequences:
+
+- `pct` is 1..100; 0 is rejected because the framework reads it as "panel off".
+- The value written is `round(pct * 255 / 100)` on the `screen_brightness` scale, and the answer carries
+  the **read-back** percentage, not the request. A ROM that clamps reports `"mismatch": true`.
+- While auto-brightness is on, the verb switches to manual first, exactly like dragging the system
+  slider does; `--keep-auto` preserves the adaptive mode. If the brightness write then fails, the
+  automatic mode is restored.
+- Nothing is persisted and nothing is replayed at boot.
+- The percentage comes from the settings scale, **never** from the backlight node: on the reference
+  device the node reads 0.9 % while the framework reports 4.6 % (the panel runs through a vendor nits
+  curve).
+
+`display info` returns the page's detail document: panel geometry (`width`/`height`/`density` from
+`dumpsys display`), `rates` (de-duplicated, descending, whole Hz), `current_hz`, the raw
+backlight nodes with the chosen one, and a `brightness` object carrying `pct`, the raw
+`setting`, the `scale` (255), `auto` and the framework's own `framework_fraction` for diagnosis.
+
+`caps` features, each tied to the source that can honour it:
+
+| feature | appears when |
+|---|---|
+| `backlight` | a readable backlight node exists |
+| `brightness` | a `settings` binary exists |
+| `brightness_set` | a `settings` binary exists (the brightness verb) |
+| `screen_timeout` | a `settings` binary exists |
+| `auto_brightness` | a `settings` binary exists |
+| `refresh_rate` | a `dumpsys` binary exists |
+| `refresh_rate_set` | both `settings` and `dumpsys` exist (the writable window needs the mode list) |
+
+The module is `supported` as soon as any of the three sources exists. `info` is not a feature: the
+`display info` verb is always available when the module is, and its payload omits whatever the device
+did not answer.
+
+#### Events
+
+Because every item is `persist: false`, the registry's generic `settings_applied` path never fires for
+this module. The module writes its own events instead, **after the read-back**, so a ROM that ignored
+the write produces no event at all:
+
+| category | event_type | severity | emitted when | metadata | dedupe |
+|---|---|---|---|---|---|
+| `power` | `display_refresh_rate_changed` | notice | the peak or min rate actually changed | `peak_before`, `peak_after`, `min_before`, `min_after` | `display.refresh`, 30 s |
+| `power` | `display_brightness_mode_changed` | info | automatic brightness actually changed | `auto_before`, `auto_after`, `source` (`display.auto_brightness` or `display.brightness`, plus `pct` for the verb) | `display.auto_brightness`, 30 s |
+
+Moving the brightness slider through `display brightness` while adaptive brightness is on counts as a
+mode change and is reported with `source: "display.brightness"`; `--keep-auto` reports nothing because no
+mode changed. A `mismatch` from `set` still surfaces as `runtime_state_mismatch` through the generic
+path. `display_color_mode_changed` is dropped with the colour mode itself.
+
+#### History
+
+`display` samples every **300 s** into `history/display.jsonl`:
+
+| series | unit | source |
+|---|---|---|
+| `brightness_pct` | % | `settings screen_brightness` / 255 |
+| `refresh_hz` | Hz | the active `DisplayMode` of the last display dump |
+| `auto_brightness` | 0/1 | `settings screen_brightness_mode` |
+
+Missing values are omitted, never written as 0. Both reads are cache-backed, so a sample normally
+costs no fork at all; the first sample after a cache expiry pays one `settings list system` and one
+`dumpsys display`.
+
+### 3.28 App manager module (`app ...`) — designed, not implemented
+
+> **Status: designed 2026-11-28, not implemented.** Design: `docs/app-manager-module-plan.md`.
+
+The module has **no schema items**, like the process module (§3.25): every operation is a one-shot
+verb on a package, and the module is excluded from `snapshot`. Nothing is written to
+`config.json` — `pm disable-user`, `pm hide` and `uninstall --user N` are persisted by
+PackageManager itself, so replaying them at boot would fight the user. The only module state is
+`state/app.json` (inventory cache, user protection list, export defaults).
+
+Verbs: `app probe` (hidden), `app list`, `app get`, `app disable|enable`,
+`app hide|unhide`, `app clear-data --yes`, `app uninstall --yes [--keep-data]`,
+`app install-existing`, `app export-apk`, `app export-list`, `app apply-list --yes`,
+`app protect|unprotect|protected`, `app permissions`.
+
+Protection gate, in this order: platform UID (`uid < 10000`), fixed denylist, the user's protection
+list (refused even with `--force`), current launcher, current IME, Settings (`--force` required for
+the last three), and any package that would expand to a protected UID.
+
+`caps` features: `list`, `detail`, `disable`, `hide`, `clear_data`,
+`uninstall`, `install_existing`, `export_apk`, `protection`.
+
+Events: `app_action` (action/notice, warning for `clear_data` and `uninstall`),
+`app_list_applied` (action/info).
+
+### 3.29 Network module (`network.*`) — phase 1 telemetry + Private DNS implemented
+
+> **Status: phase 1 implemented 2026-11-30; phase 2 step 4 (`network dns`) implemented 2026-12-03.**
+> Plan: `docs/network-module-plan.md`. Measurements, host fixtures and the open device questions:
+> `docs/modules/network.md`. The rest of phase 2 (Data Saver, per-UID traffic ranking, connection
+> list) and phase 3 (the per-app iptables firewall) are designed and not implemented; their ids are
+> listed at the end of this section and must stay `unsupported` until `caps` reports their features.
+
+Phase 1 is **read-only**. Every item below is `readonly` and `persist: false`, so the module writes
+no `config.json`, takes part in neither `drift` nor boot replay, and its `reset` only drops the
+module's own `state/network.json`.
+
+| item | type | scope | risk | persist | unit | meaning |
+|---|---|---|---|---|---|---|
+| `network.rx_kb` / `network.tx_kb` | readonly | global | low | false | kB | cumulative receive/transmit bytes over non-loopback interfaces |
+| `network.link` | readonly | global | low | false | — | `wifi`/`mobile`/`ethernet`/`vpn`/`none`/`unknown` |
+| `network.default_iface` | readonly | global | low | false | — | interface holding the lowest-metric default route |
+| `network.tcp_established` | readonly | global | low | false | — | `ESTABLISHED` rows of `/proc/net/tcp{,6}` |
+
+```json
+{"v":1,"ok":true,"data":{"network.rx_kb":1048576,"network.tx_kb":209715,
+  "network.link":"wifi","network.default_iface":"wlan0","network.tcp_established":12}}
+```
+
+- **`kB` is 1024 bytes**, the same unit `storage.*` uses, so two numbers on one page never disagree
+  about what a "kB" is. Loopback (`lo`) is excluded: local traffic is not network usage.
+- **A missing source omits its item; it is never reported as `0`.** "No counter" and "no traffic"
+  are different facts, and a client that shows 0 B would be claiming the second one.
+- **`link: "none"` means "no default route"** (airplane mode, or no network at all) and is only
+  reported when at least one routing table was readable. When neither `/proc/net/route` nor
+  `/proc/net/ipv6_route` can be read the item is omitted instead, and `network interfaces` reports
+  `"link": "unknown"`.
+- `network.default_iface` is **omitted** whenever there is no default route: an empty string would
+  look like an interface named "".
+- `link` is derived from the default interface's **name** (`wlan*`/`wifi*` → `wifi`,
+  `rmnet*`/`ccmni*`/`pdp*`/`wwan*`/`seth*` → `mobile`, `eth*` → `ethernet`, `tun*`/`ppp*`/`wg*`/
+  `ipsec*` → `vpn`, anything else → `unknown`). No `dumpsys` call is involved, so the value is
+  available in a 2 s snapshot poll; a name the table does not cover is reported as `unknown` rather
+  than guessed at.
+- `snapshot` touches exactly three files and forks nothing: `/proc/net/dev`, `/proc/net/route`
+  (`/proc/net/ipv6_route` only when the v4 table has no default) and `/proc/net/tcp{,6}`.
+
+#### `network interfaces`
+
+A verb, not a snapshot item: it resolves addresses with one `ip -o addr show` fork. Never cached —
+an address list is wrong the moment the device changes network, and the call is cheap.
+
+```json
+{"v":1,"ok":true,"data":{"elapsed_ms":9,"link":"wifi","default_iface":"wlan0",
+  "rx_kb":1048576,"tx_kb":209715,
+  "ifaces":[
+   {"name":"wlan0","kind":"wifi","up":true,"carrier":true,"mtu":1500,"mac":"aa:bb:cc:dd:ee:ff",
+    "speed_mbps":866,"rx_kb":1048576,"tx_kb":209715,
+    "addresses":["192.168.1.23/24","fe80::1/64"]},
+   {"name":"rmnet_data0","kind":"mobile","up":true,"carrier":false,"mtu":1500,
+    "rx_kb":0,"tx_kb":0,"addresses":["10.12.34.56/30"]}]}}
+```
+
+- `kind` follows the same prefix table as `network.link`, plus `loopback` for `lo`.
+- `up` is `operstate` `up` (or `unknown`, which is what loopback and several virtual drivers report
+  permanently); `carrier` is the driver's own flag when it exposes one.
+- `speed_mbps` is omitted when the kernel answers `-1` or an error (a down link has no speed), `mac`
+  is omitted when the node is empty. A Wi-Fi MAC is often randomised on Android 10+; it is reported
+  as the kernel says it, and a client must not interpret it.
+- `addresses` come from `ip -o addr show` (both families). Without a usable `ip` binary the verb
+  falls back to `/proc/net/if_inet6`, which covers IPv6 only, rather than reporting no address.
+- A missing counter row leaves `rx_kb`/`tx_kb` out for that interface; the top-level totals are
+  omitted when no row parsed at all.
+
+#### `network dns` / `network dns set --mode off|opportunistic|hostname [--hostname H]`
+
+Private DNS is a **verb**, not an item: Android already persists `private_dns_mode` and
+`private_dns_specifier`, so replaying them at boot would overwrite a user choice the system kept
+anyway. Present only when `caps` reports the `dns` feature (a `settings` binary exists).
+
+```json
+{"v":1,"ok":true,"data":{"mode":"hostname","hostname":"dns.example.com",
+ "supported_modes":["off","opportunistic","hostname"],"source":"settings","cached":false,"ms":54}}
+```
+
+- The read path is two `settings get global` calls (~25 ms each) behind a **60 s** cache
+  (`state/network-dns.json`), because the network page polls every 5 s.
+- `mode` is `null` when the ROM has the key unset (`settings get` prints the literal `null`).
+  `hostname` is only reported in `hostname` mode; the specifier of a disabled mode is not shown.
+- `network dns set` writes `private_dns_specifier` **first** and `private_dns_mode` second: a mode of
+  `hostname` without a specifier is a resolver that cannot resolve. If the second write fails, the
+  specifier is restored (or the key deleted when it was unset before).
+- `--hostname` is required for `--mode hostname` and rejected otherwise; it must be a bare DNS name
+  (1–253 bytes, no whitespace, `/` or `:`), validated **before** any write.
+- The read-back after the writes is cold (the cache is dropped first). A ROM that ignores the write
+  reports `"mismatch": true` and keeps its own value; it is not treated as success.
+- Each real transition emits `network_dns_changed` (below); a write the ROM ignored emits nothing.
+
+#### History and events
+
+`network` samples every **300 s** into `history/network.jsonl`:
+
+| series | unit | derivation |
+|---|---|---|
+| `rx_kb` / `tx_kb` | kB | difference of the cumulative byte counters over the measured interval |
+| `tcp_established` | — | instantaneous count |
+
+- `rx_kb` / `tx_kb` are the **traffic moved during that interval** (not a per-second rate), so a
+  5 min point of 102 400 means 100 MiB moved in those five minutes. A client that wants a rate
+  divides by the interval.
+- The first sample after a boot, and any sample whose counters went backwards, **omits** the
+  difference series instead of writing `0` — the same rule as `storage` (§3.26).
+- Sampling runs in the daemon and needs no client; `history network` reads what it recorded.
+
+| category | event_type | severity | emitted when | metadata | dedupe |
+|---|---|---|---|---|---|
+| `network` | `network_link_changed` | notice | the default route or the link kind changed | `link_before`, `link_after`, `iface_before`, `iface_after` | `network.link`, 30 s |
+| `network` | `network_dns_changed` | notice | the Private DNS mode or hostname changed | `mode_before`, `mode_after`, `hostname_before`, `hostname_after` | `network.dns`, 30 s |
+
+The comparison is against the **stored** baseline, so a daemon restart neither swallows a change nor
+repeats one. The first sample after an install only records the baseline: learning the current link
+is not a change.
+
+#### Reserved for phases 2 and 3 (not implemented)
+
+| item | type | scope | risk | persist |
+|---|---|---|---|---|
+| `network.tcp_congestion_control` | enum | global | low | **true** |
+| `network.firewall.enabled` | bool | global | **high** | **true** |
+| `network.firewall.block_wifi` | bool | app | **high** | **true** |
+| `network.firewall.block_mobile` | bool | app | **high** | **true** |
+
+Those four are ordinary persisted settings because the kernel drops iptables rules and sysctl values
+on reboot, so they must be replayed by `apply-boot` and repaired by the daemon's drift loop. Private
+DNS and Data Saver will stay **verbs**, because Android already persists them — the same reasoning
+that makes the display items `persist: false` (§3.27).
+
+Verbs reserved for later phases: `network connections`, `network data-saver` /
+`network data-saver set`, `network apps`, `network firewall status|off|resync`.
+Features reserved: `data_saver`, `apps`, `firewall`, `tcp_tuning`. Events reserved:
+`network_data_saver_changed`, `network_firewall_applied`, `network_firewall_failed`,
+`network_firewall_disabled`.
+
+`caps` features shipping today: `interfaces`, `counters`, `link`, `sockets`, `dns`. The module is
+`supported` when `/sys/class/net` or `/proc/net/dev` is readable.
 
 ## 4. Generated client types
 

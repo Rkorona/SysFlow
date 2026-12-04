@@ -7,7 +7,7 @@ The event protocol is **open-world** (see `docs/protocol.md` §3.10 and
 an allow-list. A new module or event type is always allowed — write the producer, run
 `tools/check-events.py`, and commit the regenerated catalog.
 
-- Producer occurrences: 43 (36 Rust, 7 shell), 35 unique `module/category/event_type` triples
+- Producer occurrences: 48 (41 Rust, 7 shell), 39 unique `module/category/event_type` triples
 - Dynamic producers (not statically resolvable): 21
 
 ## Literal producers
@@ -27,12 +27,16 @@ an allow-list. A new module or event type is always allowed — write the produc
 | `cpu` | `power` | `screen_off_restore_failed` | `core/sysflow-modules/src/cpu/screen.rs:153` |
 | `cpu` | `pressure` | `psi_guard_transition` | `core/sysflow-modules/src/cpu/adaptive.rs:299`<br>`core/sysflow-modules/src/cpu/adaptive.rs:69` |
 | `cpu` | `thermal` | `thermal_protection_transition` | `core/sysflow-modules/src/cpu/adaptive.rs:180`<br>`core/sysflow-modules/src/cpu/adaptive.rs:33` |
+| `display` | `power` | `display_brightness_mode_changed` | `core/sysflow-modules/src/display/apply.rs:177`<br>`core/sysflow-modules/src/display/brightness.rs:72` |
+| `display` | `power` | `display_refresh_rate_changed` | `core/sysflow-modules/src/display/apply.rs:146` |
 | `display` | `power` | `screen_detection_fallback` | `core/sysflow-core/src/registry/daemon.rs:581` |
 | `display` | `power` | `screen_transition_failed` | `core/sysflow-core/src/registry/daemon.rs:654` |
 | `mem` | `pressure` | `mem_oom_kill` | `core/sysflow-modules/src/mem/history.rs:380` |
 | `mem` | `pressure` | `mem_pressure_high` | `core/sysflow-modules/src/mem/history.rs:329` |
 | `mem` | `pressure` | `mem_pressure_recovered` | `core/sysflow-modules/src/mem/history.rs:358` |
 | `mem` | `settings` | `mem_setting_contested` | `core/sysflow-modules/src/mem/mod.rs:64` |
+| `network` | `network` | `network_dns_changed` | `core/sysflow-modules/src/network/dns.rs:300` |
+| `network` | `network` | `network_link_changed` | `core/sysflow-modules/src/network/history.rs:184` |
 | `process` | `action` | `process_action` | `core/sysflow-modules/src/process/actions.rs:191` |
 | `storage` | `space` | `storage_low_space` | `core/sysflow-modules/src/storage/history.rs:240` |
 | `storage` | `space` | `storage_space_recovered` | `core/sysflow-modules/src/storage/history.rs:262` |
@@ -63,15 +67,15 @@ validated statically. They are listed here so no producer is silently missed.
 | `core/sysflow-core/src/registry.rs:374` | `module` | `category`=`enforcement`, `event_type`=`drift_repaired` | `id` |
 | `core/sysflow-core/src/registry.rs:387` | `module` | `category`=`enforcement`, `event_type`=`drift_repair_incomplete` | `id` |
 | `core/sysflow-core/src/registry.rs:424` | `module`, `event_type` | `category`=`enforcement` | `id; event_type` |
-| `core/sysflow-core/src/registry.rs:492` | `module` | `category`=`configuration`, `event_type`=`settings_apply_failed` | `id` |
-| `core/sysflow-core/src/registry.rs:514` | `module` | `category`=`power`, `event_type`=`runtime_state_mismatch` | `id` |
-| `core/sysflow-core/src/registry.rs:542` | `module` | `category`=`configuration`, `event_type`=`settings_partially_applied` | `id` |
-| `core/sysflow-core/src/registry.rs:563` | `module` | `category`=`configuration`, `event_type`=`settings_applied` | `id` |
-| `core/sysflow-core/src/registry.rs:742` | `module` | `category`=`configuration`, `event_type`=`defaults_rebased` | `id` |
-| `core/sysflow-core/src/registry.rs:782` | `module` | `category`=`configuration`, `event_type`=`module_reset_failed` | `id` |
-| `core/sysflow-core/src/registry.rs:807` | `module` | `category`=`configuration`, `event_type`=`module_reset_failed` | `id` |
-| `core/sysflow-core/src/registry.rs:834` | `module` | `category`=`configuration`, `event_type`=`module_reset` | `id` |
-| `core/sysflow-core/src/registry.rs:847` | `module` | `category`=`configuration`, `event_type`=`module_reset_partial` | `id` |
+| `core/sysflow-core/src/registry.rs:515` | `module` | `category`=`configuration`, `event_type`=`settings_apply_failed` | `id` |
+| `core/sysflow-core/src/registry.rs:537` | `module` | `category`=`power`, `event_type`=`runtime_state_mismatch` | `id` |
+| `core/sysflow-core/src/registry.rs:565` | `module` | `category`=`configuration`, `event_type`=`settings_partially_applied` | `id` |
+| `core/sysflow-core/src/registry.rs:586` | `module` | `category`=`configuration`, `event_type`=`settings_applied` | `id` |
+| `core/sysflow-core/src/registry.rs:765` | `module` | `category`=`configuration`, `event_type`=`defaults_rebased` | `id` |
+| `core/sysflow-core/src/registry.rs:805` | `module` | `category`=`configuration`, `event_type`=`module_reset_failed` | `id` |
+| `core/sysflow-core/src/registry.rs:830` | `module` | `category`=`configuration`, `event_type`=`module_reset_failed` | `id` |
+| `core/sysflow-core/src/registry.rs:857` | `module` | `category`=`configuration`, `event_type`=`module_reset` | `id` |
+| `core/sysflow-core/src/registry.rs:870` | `module` | `category`=`configuration`, `event_type`=`module_reset_partial` | `id` |
 | `core/sysflow-core/src/registry/boot.rs:336` | `module` | `category`=`lifecycle`, `event_type`=`boot_reset_failed` | `id` |
 | `core/sysflow-core/src/registry/boot.rs:364` | `module` | `category`=`configuration`, `event_type`=`stale_settings_dropped` | `id` |
 | `core/sysflow-core/src/registry/boot.rs:390` | `module` | `category`=`configuration`, `event_type`=`boot_apply_partial` | `id` |

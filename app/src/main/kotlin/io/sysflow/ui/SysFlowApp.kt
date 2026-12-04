@@ -62,6 +62,8 @@ import io.sysflow.feature.screenoff.ScreenOffScreen
 import io.sysflow.feature.settings.SettingsScreen
 import io.sysflow.feature.mem.MemScreen
 import io.sysflow.feature.process.ProcessScreen
+import io.sysflow.feature.display.DisplayScreen
+import io.sysflow.feature.network.NetworkScreen
 import io.sysflow.feature.storage.StorageScreen
 import io.sysflow.core.ui.theme.ModuleTheme
 import io.sysflow.feature.wakelock.WakelockScreen
@@ -85,6 +87,8 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
     var memDetail by rememberSaveable { mutableStateOf(false) }
     var processDetail by rememberSaveable { mutableStateOf(false) }
     var storageDetail by rememberSaveable { mutableStateOf(false) }
+    var displayDetail by rememberSaveable { mutableStateOf(false) }
+    var networkDetail by rememberSaveable { mutableStateOf(false) }
     var batteryOpenedFromOverview by rememberSaveable { mutableStateOf(false) }
     var adaptiveDetail by rememberSaveable { mutableStateOf(false) }
     var cpusetDetail by rememberSaveable { mutableStateOf(false) }
@@ -118,6 +122,8 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
         memDetail = memDetail,
         processDetail = processDetail,
         storageDetail = storageDetail,
+        displayDetail = displayDetail,
+        networkDetail = networkDetail,
         eventHistoryOpen = eventHistoryOpen,
         moduleActivityOpen = moduleActivityOpen,
         adaptiveDetail = adaptiveDetail,
@@ -189,6 +195,14 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
                 memDetail = false
                 current = if (memOpenedFromOverview) Destination.Overview else Destination.Modules
                 memOpenedFromOverview = false
+            }
+            route.destination == Destination.Modules && displayDetail -> {
+                displayDetail = false
+                current = Destination.Modules
+            }
+            route.destination == Destination.Modules && networkDetail -> {
+                networkDetail = false
+                current = Destination.Modules
             }
             route.destination == Destination.Modules && processDetail -> {
                 processDetail = false
@@ -327,6 +341,10 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
                 ModuleTheme("process") { ProcessScreen() }
             route.destination == Destination.Modules && route.storageDetail ->
                 ModuleTheme("storage") { StorageScreen() }
+            route.destination == Destination.Modules && route.displayDetail ->
+                ModuleTheme("display") { DisplayScreen() }
+            route.destination == Destination.Modules && route.networkDetail ->
+                ModuleTheme("network") { NetworkScreen() }
             route.destination == Destination.Modules && route.batteryDetail && route.batteryRankingOpen ->
                 ModuleTheme("battery") {
                     BatteryRankingScreen(loadApps = { refresh -> viewModel.loadBatteryApps(refresh) })
@@ -371,6 +389,29 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
                         memReady = state.snapshot?.modules?.get("mem") != null,
                         processReady = caps.modules["process"]?.supported == true,
                         storageReady = caps.modules["storage"]?.supported == true,
+                        displayReady = caps.modules["display"]?.supported == true,
+                        networkReady = caps.modules["network"]?.supported == true,
+                        onOpenDisplay = {
+                            cpuDetail = false
+                            batteryDetail = false
+                            wakelockDetail = false
+                            memDetail = false
+                            processDetail = false
+                            storageDetail = false
+                            displayDetail = true
+                            current = Destination.Modules
+                        },
+                        onOpenNetwork = {
+                            cpuDetail = false
+                            batteryDetail = false
+                            wakelockDetail = false
+                            memDetail = false
+                            processDetail = false
+                            storageDetail = false
+                            displayDetail = false
+                            networkDetail = true
+                            current = Destination.Modules
+                        },
                         onOpenStorage = {
                             cpuDetail = false
                             batteryDetail = false
@@ -540,6 +581,8 @@ private data class ScreenRoute(
     val memDetail: Boolean = false,
     val processDetail: Boolean = false,
     val storageDetail: Boolean = false,
+    val displayDetail: Boolean = false,
+    val networkDetail: Boolean = false,
     val eventHistoryOpen: Boolean = false,
     val moduleActivityOpen: Boolean = false,
     val adaptiveDetail: Boolean = false,
@@ -559,7 +602,7 @@ private data class ScreenRoute(
     val depth: Int
         get() = when {
             batteryDetail && batteryRankingOpen -> 3
-            eventHistoryOpen || moduleActivityOpen || batteryDetail || wakelockDetail || memDetail || processDetail || storageDetail -> 2
+            eventHistoryOpen || moduleActivityOpen || batteryDetail || wakelockDetail || memDetail || processDetail || storageDetail || displayDetail || networkDetail -> 2
             cpuDetail && (adaptiveDetail || screenOffDetail || cpusetDetail) -> 3
             cpuDetail -> 2
             destination == Destination.Settings && (diagnosticsDetail || adaptiveDetail) -> 2
@@ -580,12 +623,16 @@ private fun routeTitle(route: ScreenRoute): String? = when {
     route.destination == Destination.Modules && route.memDetail -> "内存管理"
     route.destination == Destination.Modules && route.processDetail -> "进程管理"
     route.destination == Destination.Modules && route.storageDetail -> "储存管理"
+    route.destination == Destination.Modules && route.displayDetail -> "显示管理"
+    route.destination == Destination.Modules && route.networkDetail -> "网络管理"
     route.destination == Destination.Settings && route.diagnosticsDetail -> "诊断与日志"
     route.destination == Destination.Settings && route.adaptiveDetail -> "自适应性能管理"
     else -> null
 }
 
 private fun routeSubtitle(title: String?): String? = when (title) {
+    "显示管理" -> "亮度、刷新率与面板信息，全部来自 root 侧的读取"
+    "网络管理" -> "链路状态、接口与流量计数，阶段一全部为只读读取"
     "系统事件" -> "查看来自所有 Root 管理模块的持久化事件记录"
     "模块动态" -> "按模块查看已产生事件的系统动态"
     "进程组" -> "限制各类进程可以使用的核心，不会改变核心的开关状态"
