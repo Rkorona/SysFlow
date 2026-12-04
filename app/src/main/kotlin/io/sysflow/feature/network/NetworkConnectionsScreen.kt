@@ -2,6 +2,7 @@
 
 package io.sysflow.feature.network
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,10 +11,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,15 +23,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.sysflow.core.ui.components.ExpressiveCard
+import io.sysflow.core.ui.components.IconBadge
+import io.sysflow.core.ui.components.IndexBadge
 import io.sysflow.core.ui.components.InfoPill
-import io.sysflow.core.ui.components.SectionLabel
+import io.sysflow.core.ui.components.SectionTitle
+import io.sysflow.core.ui.components.StatusPill
+import io.sysflow.core.ui.components.StatusTone
+import io.sysflow.core.ui.components.segmentedShape
 import org.koin.androidx.compose.koinViewModel
 
 /**
- * Active TCP/TCPv6 connections (`network connections`), loaded on demand when entering the page.
+ * M3 Expressive 活动连接页：
+ * 顶部 primaryContainer Hero 卡 + 01 连续分段连接列表。
  */
 @Composable
 fun NetworkConnectionsScreen(
@@ -46,10 +57,10 @@ fun NetworkConnectionsScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
-            ConnectionsSummaryCard(
+            ConnectionsHeroCard(
                 loading = state.connectionsLoading,
                 result = result,
                 onRefresh = { viewModel.loadConnections() },
@@ -65,10 +76,21 @@ fun NetworkConnectionsScreen(
             }
         }
         if (result != null) {
-            item { SectionLabel("已建立连接（${result.connections.size}）") }
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    IndexBadge("01")
+                    SectionTitle(
+                        "TCP / TCPv6 明细（${result.connections.size}）",
+                        modifier = Modifier.padding(top = 0.dp, start = 0.dp),
+                    )
+                }
+            }
             if (result.connections.isEmpty()) {
                 item {
-                    ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
+                    ExpressiveCard {
                         Text(
                             "当前没有 ESTABLISHED 状态的 TCP 连接。",
                             style = MaterialTheme.typography.bodyMedium,
@@ -78,12 +100,12 @@ fun NetworkConnectionsScreen(
                 }
             } else {
                 item {
-                    ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         result.connections.forEachIndexed { index, conn ->
-                            if (index > 0) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                            }
-                            ConnectionRow(conn)
+                            ConnectionSegmentRow(
+                                conn = conn,
+                                shape = segmentedShape(index, result.connections.size),
+                            )
                         }
                     }
                 }
@@ -93,88 +115,112 @@ fun NetworkConnectionsScreen(
 }
 
 @Composable
-private fun ConnectionsSummaryCard(
+private fun ConnectionsHeroCard(
     loading: Boolean,
     result: ConnectionsResult?,
     onRefresh: () -> Unit,
 ) {
-    ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+    val scheme = MaterialTheme.colorScheme
+    ExpressiveCard(
+        containerColor = scheme.primaryContainer,
+        contentColor = scheme.onPrimaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconBadge(
+                icon = Icons.Rounded.Hub,
+                container = scheme.primary,
+                content = scheme.onPrimary,
+                size = 50.dp,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = when {
+                        result == null && loading -> "扫描连接中…"
+                        result == null -> "活动连接"
+                        else -> "${result.totalEstablished} 条已建立"
+                    },
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                )
+                if (result != null) {
                     Text(
-                        if (result == null) {
-                            if (loading) "扫描连接中…" else "活动连接"
-                        } else {
-                            "共 ${result.totalEstablished} 条已建立连接"
-                        },
-                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        text = "其它状态 ${result.otherSockets} 条 · 上限 ${result.limit}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
                     )
-                    if (result != null) {
-                        val truncated = if (result.totalEstablished > result.connections.size) {
-                            " · 显示前 ${result.connections.size} 条"
-                        } else {
-                            ""
-                        }
-                        Text(
-                            "其它状态 ${result.otherSockets} 条$truncated · 耗时 ${result.elapsedMs} ms",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                FilledTonalButton(
-                    onClick = onRefresh,
-                    enabled = !loading,
-                ) {
-                    Text(if (loading) "刷新中" else "刷新")
                 }
             }
-            if (result?.partial == true) {
-                InfoPill(
-                    text = "进程反查超出时间预算，部分连接未匹配到 PID",
-                    container = MaterialTheme.colorScheme.tertiaryContainer,
-                    content = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
+            FilledTonalButton(
+                onClick = onRefresh,
+                enabled = !loading,
+                shape = CircleShape,
+            ) {
+                Text(if (loading) "刷新中" else "刷新")
+            }
+        }
+
+        if (result != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatusPill(text = "${result.elapsedMs} ms", tone = StatusTone.Info)
+                if (result.partial) {
+                    StatusPill(text = "超出时间预算（部分未匹配 PID）", tone = StatusTone.Warning)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ConnectionRow(conn: NetworkConnection) {
+private fun ConnectionSegmentRow(
+    conn: NetworkConnection,
+    shape: Shape,
+) {
+    val scheme = MaterialTheme.colorScheme
     val owner = conn.pkg ?: uidLabel(conn.uid)
     val meta = buildList {
-        add(conn.proto.uppercase())
         conn.pid?.let { add("PID $it") }
         if (conn.pkg != null && conn.uid != null) add("UID ${conn.uid}")
     }.joinToString(" · ")
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            StatusPill(text = conn.proto.uppercase(), tone = StatusTone.Brand)
             Text(
-                owner,
+                text = owner,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                meta,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
         }
         Text(
-            "${conn.local}  →  ${conn.remote}",
+            text = "${conn.local}  →  ${conn.remote}",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = scheme.onSurfaceVariant,
         )
     }
 }

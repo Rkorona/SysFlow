@@ -1532,3 +1532,49 @@ fn firewall_off_always_succeeds_even_when_already_empty() {
     assert_eq!(off["enabled"], json!(false));
     assert_eq!(off["jump_removed"], json!(true));
 }
+
+#[test]
+fn firewall_unblocking_app_reads_back_false_without_mismatch_and_clears_drift() {
+    let (_root, data_dir, module) = firewall_fixture("fw-unblock");
+    let stub = IptablesStub::new();
+
+    // Block com.mobile.only.
+    let mut block_req = serde_json::Map::new();
+    block_req.insert(FIREWALL_ENABLED.into(), json!(true));
+    block_req.insert(
+        FIREWALL_BLOCK_MOBILE.into(),
+        json!({ "com.mobile.only": true }),
+    );
+    let first = module.apply_with(&block_req, &stub.runner()).unwrap();
+    assert!(first.mismatch.is_empty());
+
+    // Now unblock com.mobile.only via `false`: must read back `false` with zero mismatch so
+    // `config.json` updates and daemon `drift` does not re-block the app.
+    let mut unblock_req = serde_json::Map::new();
+    unblock_req.insert(
+        FIREWALL_BLOCK_MOBILE.into(),
+        json!({ "com.mobile.only": false }),
+    );
+    let second = module.apply_with(&unblock_req, &stub.runner()).unwrap();
+    assert!(second.mismatch.is_empty());
+    assert_eq!(
+        second.applied[FIREWALL_BLOCK_MOBILE],
+        json!({ "com.mobile.only": false })
+    );
+
+    let mut persisted = block_req.clone();
+    persisted.insert(
+        FIREWALL_BLOCK_MOBILE.into(),
+        json!({ "com.mobile.only": false }),
+    );
+    assert!(module
+        .drift_with(&persisted, &stub.runner())
+        .unwrap()
+        .is_empty());
+    assert!(!stub.v4.borrow().has_jump);
+
+    let status =
+        firewall_exec::status_with(&module.fs, Some(&data_dir.join("state")), &stub.runner())
+            .unwrap();
+    assert_eq!(status["enabled"], json!(false));
+}

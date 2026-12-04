@@ -2,18 +2,36 @@
 
 package io.sysflow.feature.network
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AirplanemodeActive
+import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -26,17 +44,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.sysflow.core.ui.components.ExpressiveCard
+import io.sysflow.core.ui.components.ExpressiveShapes
+import io.sysflow.core.ui.components.IconBadge
+import io.sysflow.core.ui.components.IndexBadge
 import io.sysflow.core.ui.components.InfoPill
-import io.sysflow.core.ui.components.KeyValueRow
 import io.sysflow.core.ui.components.LineChart
-import io.sysflow.core.ui.components.SectionLabel
+import io.sysflow.core.ui.components.SectionTitle
+import io.sysflow.core.ui.components.StatusPill
+import io.sysflow.core.ui.components.StatusTone
+import io.sysflow.core.ui.components.segmentedShape
 import io.sysflow.core.ui.theme.sysFlowColors
 import io.sysflow.feature.home.linkName
 import kotlinx.coroutines.delay
@@ -44,14 +72,11 @@ import kotlinx.coroutines.isActive
 import org.koin.androidx.compose.koinViewModel
 
 /**
- * 网络 page: which link is up, what the interfaces look like, and how much traffic moved.
- *
- * Phase 1 of the module is read-only, so there is nothing to switch here: the page only reports.
- * Two rules from the module contract shape it:
- *
- * - an item the device could not read is **absent**, and the page renders `—` instead of `0`/`—`
- *   with a made-up value: a device with `/proc/net/tcp` hidden must not look like "no sockets";
- * - the traffic series is **traffic per interval**, not a rate, so the chart is labelled as such.
+ * M3 Expressive 网络概览页：
+ * 顶部 Hero 链路卡 + 三枚异形流量/连接徽章 + 快捷入口；
+ * 01 连接策略（Data Saver + 私有 DNS 连续分段卡片）；
+ * 02 24 小时流量曲线；
+ * 03 活跃网络接口分段列表。
  */
 @Composable
 fun NetworkScreen(
@@ -63,8 +88,6 @@ fun NetworkScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    // Poll while the page is in front: `network get` is three small file reads on the device, and
-    // the interface list is one `ip` fork, so a 5 s cadence costs nothing measurable.
     LaunchedEffect(Unit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
@@ -77,15 +100,12 @@ fun NetworkScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item { LinkCard(state, onOpenConnections) }
-        item { FirewallEntrySection(state, onOpenFirewall) }
-        item { DnsSection(state, viewModel) }
-        item { DataSaverSection(state, viewModel) }
-        item { TrafficCard(state) }
-        item { InterfacesSection(state) }
+        item { HeroLinkCard(state, onOpenConnections, onOpenFirewall) }
+        item { PolicySection(state, viewModel) }
         item { HistorySection(state, viewModel) }
+        item { InterfacesSection(state) }
         state.error?.let { error ->
             item {
                 InfoPill(
@@ -99,347 +119,332 @@ fun NetworkScreen(
 }
 
 @Composable
-private fun LinkCard(
+private fun HeroLinkCard(
     state: NetworkViewModel.UiState,
     onOpenConnections: () -> Unit,
+    onOpenFirewall: () -> Unit,
 ) {
     val values = state.values
-    // The verb's `ip route get` answer wins: on a multi-network device the legacy tables behind
-    // `values.link` can name the cellular interface while Wi-Fi carries the traffic.
     val egress = state.egress
     val kind = egress?.kind ?: values.link
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("当前链路")
-        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        linkName(kind),
-                        style = MaterialTheme.typography.headlineMediumEmphasized,
-                    )
-                    Text(
-                        egress?.let { "当前出口 · ${it.iface}" }
-                            ?: values.defaultIface?.let { "默认路由 · $it" }
-                            ?: "没有默认路由",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        values.tcpEstablished?.toString() ?: "—",
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
-                    )
-                    Text(
-                        "已建立连接",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (egress != null && values.defaultIface != null && egress.iface != values.defaultIface) {
+    val scheme = MaterialTheme.colorScheme
+    val fw = state.firewall
+
+    ExpressiveCard(
+        containerColor = scheme.primaryContainer,
+        contentColor = scheme.onPrimaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconBadge(
+                icon = linkIcon(kind),
+                container = scheme.primary,
+                content = scheme.onPrimary,
+                size = 52.dp,
+            )
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "内核路由表与 legacy 主表不一致，以「当前出口」为准。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = linkName(kind),
+                    style = MaterialTheme.typography.headlineMediumEmphasized,
+                )
+                Text(
+                    text = egress?.let { "当前出口 · ${it.iface}" }
+                        ?: values.defaultIface?.let { "默认路由 · $it" }
+                        ?: "没有默认路由",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.8f),
                 )
             }
-            if (kind == "vpn") {
-                Text(
-                    "VPN 会接管默认路由：此时下方接口的流量计数仍按物理接口统计。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            StatusPill(
+                text = if (kind == "none" || kind == null) "离线" else "在线",
+                tone = if (kind == "none" || kind == null) StatusTone.Warning else StatusTone.Positive,
+            )
+        }
+
+        if (egress != null && values.defaultIface != null && egress.iface != values.defaultIface) {
+            Text(
+                text = "内核路由与主表（${values.defaultIface}）不同，以当前出口为准。",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+            )
+        }
+        if (kind == "vpn") {
+            Text(
+                text = "VPN 接管默认路由时，流量计数仍按物理接口统计。",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val (rxNum, rxUnit) = splitMetric(formatKb(values.rxKb))
+            val (txNum, txUnit) = splitMetric(formatKb(values.txKb))
+            HeroShapeStat(
+                value = rxNum,
+                unit = rxUnit,
+                label = "累计接收",
+                shape = ExpressiveShapes.Cookie9,
+                container = scheme.secondaryContainer,
+                content = scheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            HeroShapeStat(
+                value = txNum,
+                unit = txUnit,
+                label = "累计发送",
+                shape = ExpressiveShapes.Sunny,
+                container = scheme.tertiaryContainer,
+                content = scheme.onTertiaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            HeroShapeStat(
+                value = values.tcpEstablished?.toString() ?: "—",
+                unit = if (values.tcpEstablished != null) "条" else null,
+                label = "活动连接",
+                shape = ExpressiveShapes.Clover4,
+                container = scheme.surfaceContainerLowest,
+                content = scheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (values.tcpEstablished != null) {
                 FilledTonalButton(
                     onClick = onOpenConnections,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
                 ) {
-                    Text("查看活动连接")
+                    Text("活动连接", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (fw != null) {
+                Button(
+                    onClick = onOpenFirewall,
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                ) {
+                    val badge = if (fw.enabled) {
+                        " · ${fw.blockedWifi.size + fw.blockedMobile.size}"
+                    } else {
+                        ""
+                    }
+                    Text("防火墙$badge", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
 
-/**
- * Private DNS. The card hides itself when the verb is unavailable (no `settings` binary), which is
- * how a ROM without the source degrades instead of showing a control that cannot work.
- *
- * The two keys are written as one transaction on the module side, so the page only decides the
- * mode; a `mismatch` means the ROM kept its own value and is shown as such.
- */
 @Composable
-private fun FirewallEntrySection(
-    state: NetworkViewModel.UiState,
-    onOpenFirewall: () -> Unit,
+private fun SectionHeader(index: String, title: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        IndexBadge(index)
+        SectionTitle(title, modifier = Modifier.padding(top = 0.dp, start = 0.dp))
+    }
+}
+
+@Composable
+private fun PolicySection(state: NetworkViewModel.UiState, viewModel: NetworkViewModel) {
+    val saver = state.dataSaver
+    val dns = state.dns
+    if (saver == null && dns == null) return
+
+    val cards = listOfNotNull(
+        saver?.let { "saver" },
+        dns?.let { "dns" },
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader("01", "连接策略")
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            cards.forEachIndexed { idx, key ->
+                val shape = segmentedShape(idx, cards.size)
+                when (key) {
+                    "saver" -> DataSaverSegment(
+                        saver = saver!!,
+                        busy = state.dataSaverBusy,
+                        shape = shape,
+                        onToggle = { viewModel.setDataSaver(it) },
+                    )
+                    "dns" -> DnsSegment(
+                        dns = dns!!,
+                        busy = state.dnsBusy,
+                        shape = shape,
+                        onSave = { mode, host -> viewModel.saveDns(mode, host) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DataSaverSegment(
+    saver: DataSaverState,
+    busy: Boolean,
+    shape: androidx.compose.ui.graphics.Shape,
+    onToggle: (Boolean) -> Unit,
 ) {
-    val fw = state.firewall ?: return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("应用防火墙")
-        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (fw.enabled) "已开启" else "未开启",
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                        )
-                        Text(
-                            if (fw.enabled) {
-                                "阻断：Wi-Fi ${fw.blockedWifi.size} 个 · 移动数据 ${fw.blockedMobile.size} 个"
-                            } else {
-                                "按应用阻断 Wi-Fi / 移动数据（${fw.backend}）"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    FilledTonalButton(onClick = onOpenFirewall) {
-                        Text("管理规则")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DnsSection(state: NetworkViewModel.UiState, viewModel: NetworkViewModel) {
-    val dns = state.dns ?: return
-    // Draft state resets whenever the device value changes, so a poll cannot clobber typing.
-    var mode by remember(dns.mode) { mutableStateOf(dns.mode ?: "off") }
-    var hostname by remember(dns.hostname) { mutableStateOf(dns.hostname.orEmpty()) }
-    val modes = dns.supportedModes.ifEmpty { DNS_MODES }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("私有 DNS")
-        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                KeyValueRow("当前", dnsModeLabel(dns.mode))
-                if (dns.hostname != null) KeyValueRow("主机名", dns.hostname)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    modes.forEach { candidate ->
-                        FilterChip(
-                            selected = mode == candidate,
-                            onClick = { mode = candidate },
-                            enabled = !state.dnsBusy,
-                            label = { Text(dnsModeLabel(candidate)) },
-                        )
-                    }
-                }
-                if (mode == "hostname") {
-                    OutlinedTextField(
-                        value = hostname,
-                        onValueChange = { hostname = it },
-                        label = { Text("DNS 主机名，例如 dns.example.com") },
-                        singleLine = true,
-                        enabled = !state.dnsBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (mode != (dns.mode ?: "off") || (mode == "hostname" && hostname.trim() != dns.hostname.orEmpty())) {
-                    FilledTonalButton(
-                        onClick = {
-                            viewModel.saveDns(mode, hostname.trim().takeIf { it.isNotEmpty() })
-                        },
-                        enabled = !state.dnsBusy && (mode != "hostname" || hostname.isNotBlank()),
-                    ) {
-                        Text(if (state.dnsBusy) "保存中…" else "保存")
-                    }
-                }
-                if (dns.mismatch) {
-                    Text(
-                        "系统未接受该设置，当前值仍是 ${dnsModeLabel(dns.mode)}。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Text(
-                    "由系统 settings 保存，SysFlow 不重放；模块侧 60 秒缓存。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/**
- * Data Saver. Hidden when neither backend exists (no `cmd` and no `settings`), so a ROM without the
- * source degrades by hiding the switch instead of offering one that cannot work.
- */
-@Composable
-private fun DataSaverSection(state: NetworkViewModel.UiState, viewModel: NetworkViewModel) {
-    val saver = state.dataSaver ?: return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Data Saver")
-        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("限制后台流量", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            dataSaverSourceLabel(saver.source),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = saver.enabled == true,
-                        onCheckedChange = viewModel::setDataSaver,
-                        enabled = saver.enabled != null && !state.dataSaverBusy,
-                    )
-                }
-                if (saver.mismatch) {
-                    Text(
-                        "系统未接受该设置，当前值仍是 ${if (saver.enabled == true) "开启" else "关闭"}。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Text(
-                    "开启后系统会限制后台应用的移动数据；白名单由系统管理，SysFlow 不改动它。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrafficCard(state: NetworkViewModel.UiState) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("累计流量")
-        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                KeyValueRow("接收", formatKb(state.values.rxKb))
-                KeyValueRow("发送", formatKb(state.values.txKb))
-                Text(
-                    "自开机起累计，不含本地回环。模块读的是 /proc/net/dev，和系统「数据使用」的口径不同。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InterfacesSection(state: NetworkViewModel.UiState) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("网络接口")
-        if (state.interfaces.isEmpty()) {
-            ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    if (state.loading) "读取中…" else "没有读到任何接口（缺 /sys/class/net）。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            return@Column
-        }
-        // A modem exposes dozens of placeholder interfaces (epdg*, gre0, rmnet_data2..13) that are
-        // down with no address and no traffic. Listing them all buried the two that matter, so only
-        // the active ones get a row and the rest are counted.
-        val relevant = state.interfaces.filter { it.isRelevant(state.values.defaultIface) }
-        val hidden = state.interfaces.size - relevant.size
-        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            relevant.forEachIndexed { index, iface ->
-                if (index > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                InterfaceRow(iface)
-            }
-            if (hidden > 0) {
-                Text(
-                    "另有 $hidden 个未启用接口（未启用、无地址、无流量）已折叠",
-                    modifier = Modifier.padding(top = 10.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            state.interfacesMs?.let { ms ->
-                Text(
-                    "接口列表一次读取耗时 $ms ms（含一次 ip 地址查询）",
-                    modifier = Modifier.padding(top = 10.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InterfaceRow(iface: NetworkInterface) {
-    val accent = MaterialTheme.sysFlowColors.containerAccent
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column {
-                Text(iface.name, style = MaterialTheme.typography.titleMediumEmphasized)
+            IconBadge(
+                icon = Icons.Rounded.Savings,
+                container = MaterialTheme.colorScheme.secondaryContainer,
+                content = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text("流量节省程序", style = MaterialTheme.typography.titleMediumEmphasized)
                 Text(
-                    "${kindLabel(iface.kind)} · ${iface.state}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (iface.up) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    when (saver.enabled) {
+                        true -> "已限制后台移动数据"
+                        false -> "未限制后台流量"
+                        null -> "当前状态不可读"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Column(horizontalAlignment = Alignment.End) {
-                if (iface.rxKb != null || iface.txKb != null) {
-                    Text(
-                        "↓ ${formatKb(iface.rxKb)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.End,
-                    )
-                    Text(
-                        "↑ ${formatKb(iface.txKb)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.End,
-                    )
-                } else {
-                    Text(
-                        "无计数",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            StatusPill(text = dataSaverSourceLabel(saver.source), tone = StatusTone.Info)
+            Switch(
+                checked = saver.enabled == true,
+                enabled = !busy && saver.enabled != null,
+                onCheckedChange = onToggle,
+            )
+        }
+        if (saver.mismatch) {
+            StatusPill(
+                text = "系统未接受更改，仍为${if (saver.enabled == true) "开启" else "关闭"}",
+                tone = StatusTone.Error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DnsSegment(
+    dns: DnsState,
+    busy: Boolean,
+    shape: androidx.compose.ui.graphics.Shape,
+    onSave: (String, String?) -> Unit,
+) {
+    var selectedMode by remember(dns.mode) { mutableStateOf(dns.mode ?: "opportunistic") }
+    var hostname by remember(dns.hostname) { mutableStateOf(dns.hostname.orEmpty()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconBadge(
+                icon = Icons.Rounded.Dns,
+                container = MaterialTheme.colorScheme.tertiaryContainer,
+                content = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text("私有 DNS", style = MaterialTheme.typography.titleMediumEmphasized)
+                Text(
+                    dns.hostname?.let { "${dnsModeLabel(dns.mode)} · $it" } ?: dnsModeLabel(dns.mode),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            StatusPill(text = dnsModeLabel(dns.mode), tone = StatusTone.Brand)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            dns.supportedModes.forEach { mode ->
+                FilterChip(
+                    selected = selectedMode == mode,
+                    enabled = !busy,
+                    onClick = {
+                        selectedMode = mode
+                        if (mode == "off" || (mode == "opportunistic" && hostname.isBlank())) {
+                            onSave(mode, null)
+                        }
+                    },
+                    label = {
+                        Text(
+                            when (mode) {
+                                "off" -> "关闭"
+                                "opportunistic" -> "自动"
+                                "hostname" -> "指定主机"
+                                else -> mode
+                            },
+                        )
+                    },
+                )
+            }
+        }
+
+        if (selectedMode == "hostname" || selectedMode == "opportunistic") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = hostname,
+                    onValueChange = { hostname = it },
+                    modifier = Modifier.weight(1f),
+                    enabled = !busy,
+                    singleLine = true,
+                    label = {
+                        Text(if (selectedMode == "hostname") "DNS 主机名" else "自动模式提供方（可选）")
+                    },
+                    placeholder = { Text("dns.example.com") },
+                )
+                FilledTonalButton(
+                    enabled = !busy && (selectedMode != "hostname" || hostname.isNotBlank()),
+                    onClick = {
+                        onSave(selectedMode, hostname.trim().takeIf { it.isNotEmpty() })
+                    },
+                ) {
+                    Text(if (busy) "保存中" else "应用")
                 }
             }
         }
-        if (iface.addresses.isNotEmpty()) {
-            Text(
-                iface.addresses.joinToString("   "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        // Only the facts the kernel actually published: a down link has no speed, and a randomised
-        // Wi-Fi MAC is shown exactly as reported (the module never interprets it).
-        val facts = buildList {
-            iface.mtu?.let { add("MTU $it") }
-            iface.speedMbps?.let { add("$it Mbps") }
-            iface.mac?.let { add(it) }
-        }
-        if (facts.isNotEmpty()) {
-            Text(
-                facts.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+        if (dns.mismatch) {
+            StatusPill(
+                text = "系统拒绝了设置，当前仍为 ${dnsModeLabel(dns.mode)}",
+                tone = StatusTone.Error,
             )
         }
     }
@@ -449,32 +454,208 @@ private fun InterfaceRow(iface: NetworkInterface) {
 private fun HistorySection(state: NetworkViewModel.UiState, viewModel: NetworkViewModel) {
     LaunchedEffect(Unit) { viewModel.loadHistory() }
     val accent = MaterialTheme.sysFlowColors.tones.network.accent
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("最近 24 小时流量")
-        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.rx.isEmpty() && state.tx.isEmpty()) {
-                    Text(
-                        if (state.historyLoading) {
-                            "读取中…"
-                        } else {
-                            "还没有采样数据（守护进程每 5 分钟记录一次，重启后的第一个点没有差值）。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    return@Column
-                }
-                Text("接收", style = MaterialTheme.typography.labelLarge)
-                LineChart(points = state.rx, color = accent, height = 84.dp)
-                Text("发送", style = MaterialTheme.typography.labelLarge)
-                LineChart(points = state.tx, color = MaterialTheme.colorScheme.tertiary, height = 84.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader("02", "24 小时流量")
+        ExpressiveCard {
+            if (state.rx.isEmpty() && state.tx.isEmpty()) {
                 Text(
-                    "每个点是该时段内传输的流量，不是实时速率；纵轴单位 kB。",
+                    if (state.historyLoading) {
+                        "读取采样中…"
+                    } else {
+                        "暂无采样数据（守护进程每 5 分钟记录一次）。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                return@ExpressiveCard
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatusPill(text = "接收（kB / 时段）", tone = StatusTone.Info)
+                StatusPill(text = "发送（kB / 时段）", tone = StatusTone.Brand)
+            }
+            LineChart(points = state.rx, color = accent, height = 84.dp)
+            LineChart(points = state.tx, color = MaterialTheme.colorScheme.tertiary, height = 84.dp)
         }
     }
+}
+
+@Composable
+private fun InterfacesSection(state: NetworkViewModel.UiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionHeader("03", "网络接口")
+            state.interfacesMs?.let { ms ->
+                StatusPill(text = "$ms ms", tone = StatusTone.Info)
+            }
+        }
+
+        if (state.interfaces.isEmpty()) {
+            ExpressiveCard {
+                Text(
+                    if (state.loading) "读取接口中…" else "未检测到网络接口。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@Column
+        }
+
+        val relevant = state.interfaces.filter { it.isRelevant(state.values.defaultIface) }
+        val hidden = state.interfaces.size - relevant.size
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            relevant.forEachIndexed { index, iface ->
+                InterfaceSegmentRow(
+                    iface = iface,
+                    shape = segmentedShape(index, relevant.size),
+                )
+            }
+        }
+
+        if (hidden > 0) {
+            Text(
+                text = "另有 $hidden 个未启用接口（无地址、无流量）已折叠",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InterfaceSegmentRow(
+    iface: NetworkInterface,
+    shape: androidx.compose.ui.graphics.Shape,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconBadge(
+                icon = linkIcon(iface.kind),
+                size = 38.dp,
+                container = if (iface.up) scheme.secondaryContainer else scheme.surfaceContainerHighest,
+                content = if (iface.up) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(iface.name, style = MaterialTheme.typography.titleMediumEmphasized)
+                Text(
+                    kindLabel(iface.kind),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                if (iface.rxKb != null || iface.txKb != null) {
+                    Text("↓ ${formatKb(iface.rxKb)}", style = MaterialTheme.typography.labelLarge)
+                    Text("↑ ${formatKb(iface.txKb)}", style = MaterialTheme.typography.labelLarge)
+                } else {
+                    StatusPill(text = iface.state, tone = StatusTone.Info)
+                }
+            }
+        }
+        if (iface.addresses.isNotEmpty()) {
+            Text(
+                text = iface.addresses.joinToString("  ·  "),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        val facts = buildList {
+            iface.mtu?.let { add("MTU $it") }
+            iface.speedMbps?.let { add("$it Mbps") }
+            iface.mac?.let { add(it) }
+        }
+        if (facts.isNotEmpty()) {
+            Text(
+                text = facts.joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroShapeStat(
+    value: String,
+    unit: String?,
+    label: String,
+    shape: Shape,
+    container: Color,
+    content: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(84.dp)
+                .clip(shape)
+                .background(container),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = content,
+                    maxLines = 1,
+                )
+                if (unit != null) {
+                    Text(
+                        text = unit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = content.copy(alpha = 0.8f),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = LocalContentColor.current.copy(alpha = 0.88f),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
+
+private fun splitMetric(formatted: String): Pair<String, String?> {
+    val idx = formatted.indexOf(' ')
+    return if (idx > 0) {
+        formatted.substring(0, idx) to formatted.substring(idx + 1)
+    } else {
+        formatted to null
+    }
+}
+
+private fun linkIcon(kind: String?): ImageVector = when (kind) {
+    "wifi" -> Icons.Rounded.Wifi
+    "mobile" -> Icons.Rounded.CellTower
+    "ethernet" -> Icons.Rounded.Lan
+    "vpn" -> Icons.Rounded.VpnKey
+    "none" -> Icons.Rounded.AirplanemodeActive
+    else -> Icons.Rounded.Public
 }

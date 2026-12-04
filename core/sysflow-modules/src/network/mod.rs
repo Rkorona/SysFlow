@@ -209,8 +209,27 @@ impl NetworkModule {
         )?;
 
         let keys: Vec<String> = req.keys().cloned().collect();
-        let readback =
+        let mut readback =
             firewall_exec::collect_firewall_items(&self.fs, self.state_dir.as_deref(), run, &keys)?;
+        // For app-scoped maps, a package requested as `false` that is absent from the kernel
+        // read-back must be reported explicitly as `false` (matching `wakelock::apply_rules`),
+        // otherwise `ApplyResult::from_readback` treats the missing key as a mismatch and refuses
+        // to update `config.json`.
+        for item in [FIREWALL_BLOCK_WIFI, FIREWALL_BLOCK_MOBILE] {
+            if let Some(Value::Object(wanted)) = req.get(item) {
+                let actual = readback
+                    .get(item)
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut merged = Map::new();
+                for pkg in wanted.keys() {
+                    let is_blocked = actual.get(pkg).and_then(Value::as_bool).unwrap_or(false);
+                    merged.insert(pkg.clone(), json!(is_blocked));
+                }
+                readback.insert(item.to_string(), Value::Object(merged));
+            }
+        }
         Ok(ApplyResult::from_readback(req, readback))
     }
 
