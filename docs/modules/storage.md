@@ -1,8 +1,7 @@
 # Storage module: paths, items and device notes
 
 Implementation: `core/sysflow-modules/src/storage/` (`mod.rs`, `capacity.rs`, `device.rs`,
-`diskstats.rs`, `tunables.rs`, `history.rs`, `usage.rs`). Protocol: `docs/protocol.md` §3.26. Plan and
-decisions: `docs/storage-module-plan.md`.
+`diskstats.rs`, `tunables.rs`, `history.rs`, `usage.rs`). Protocol: `docs/protocol.md` §3.26. Device notes: this file.
 
 > **Status: Steps 0–5 implemented on the host (2026-11-26); device probe and acceptance pending.**
 > The matrix below is a **checklist**: every `待测` cell is filled by running

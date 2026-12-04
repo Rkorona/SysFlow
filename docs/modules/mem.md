@@ -2,7 +2,7 @@
 
 Implementation: `core/sysflow-modules/src/mem/` (`mod.rs`, `probe.rs`, `tunables.rs`, `history.rs`,
 `tests.rs`). Protocol: `docs/protocol.md` §3.22 (module), §3.23 (`mem apps`) and §3.24
-(`mem breakdown`). Plan and decisions: `docs/mem-module-plan.md`.
+(`mem breakdown`). Measurements and device notes: this file.
 
 > **Status: M3a (telemetry) and M3b (tunables) implemented; Step 9 deferred.** The path matrix below
 > is measured, not intended: every row was filled by a device probe on 2026-11-24 (Samsung S25,

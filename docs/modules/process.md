@@ -1,8 +1,7 @@
 # Process module: paths, items and device notes
 
 Implementation: `core/sysflow-modules/src/process/` (`mod.rs`, `model.rs`, `scan.rs`, `foreground.rs`,
-`packages.rs`, `actions.rs`). Protocol: `docs/protocol.md` §3.25. Plan and decisions:
-`docs/process-module-plan.md`.
+`packages.rs`, `actions.rs`). Protocol: `docs/protocol.md` §3.25. Device notes: this file.
 
 > **Status: Steps 0–6 implemented and verified on the S25 (v0.2.3, 2026-11-26).** `oom`, `renice`,
 > `sched`, `cpuset`, `freeze`/`unfreeze` and `stop` all worked and read back correctly, the protection
@@ -149,7 +148,7 @@ Required probe output (checked off as it lands):
 
 ## Protection
 
-Hardcoded in Step 2/3 (`docs/process-module-plan.md`〈保护名单〉): `pid ≤ 2`, kernel threads,
+Hardcoded since Step 2/3 (§3.25 〈保护名单〉): `pid ≤ 2`, kernel threads,
 `uid < 10000`, the package denylist (`com.android.systemui`, `com.android.phone`,
 `com.android.server.telecom`, `com.android.bluetooth`, `com.android.nfc`, `android`), and SysFlow
 itself. A package action that expands to any protected PID is rejected as a whole.
