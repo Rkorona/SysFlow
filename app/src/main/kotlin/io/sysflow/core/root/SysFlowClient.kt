@@ -417,6 +417,20 @@ class SysFlowClient(private val root: RootExecutor) {
             ),
         ).jsonObject
 
+    /** Live firewall status (`network firewall status`). */
+    suspend fun networkFirewallStatus(): JsonObject =
+        parseEnvelope<JsonObject>(run("network", "firewall", "status")).jsonObject
+
+    /** Unconditional emergency firewall off (`network firewall off`). */
+    suspend fun networkFirewallOff(): JsonObject = writeMutex.withLock {
+        parseEnvelope<JsonObject>(run("network", "firewall", "off")).jsonObject
+    }
+
+    /** Force rebuild firewall rules from persisted state (`network firewall resync`). */
+    suspend fun networkFirewallResync(): JsonObject = writeMutex.withLock {
+        parseEnvelope<JsonObject>(run("network", "firewall", "resync")).jsonObject
+    }
+
     suspend fun set(module: String, payload: JsonObject, persist: Boolean): ApplyResult =
         writeMutex.withLock {
             val args = buildList {

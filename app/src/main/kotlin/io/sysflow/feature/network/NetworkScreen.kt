@@ -57,6 +57,7 @@ import org.koin.androidx.compose.koinViewModel
 fun NetworkScreen(
     modifier: Modifier = Modifier,
     onOpenConnections: () -> Unit = {},
+    onOpenFirewall: () -> Unit = {},
 ) {
     val viewModel: NetworkViewModel = koinViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -79,6 +80,7 @@ fun NetworkScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item { LinkCard(state, onOpenConnections) }
+        item { FirewallEntrySection(state, onOpenFirewall) }
         item { DnsSection(state, viewModel) }
         item { DataSaverSection(state, viewModel) }
         item { TrafficCard(state) }
@@ -172,6 +174,45 @@ private fun LinkCard(
  * The two keys are written as one transaction on the module side, so the page only decides the
  * mode; a `mismatch` means the ROM kept its own value and is shown as such.
  */
+@Composable
+private fun FirewallEntrySection(
+    state: NetworkViewModel.UiState,
+    onOpenFirewall: () -> Unit,
+) {
+    val fw = state.firewall ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("应用防火墙")
+        ExpressiveCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (fw.enabled) "已开启" else "未开启",
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                        )
+                        Text(
+                            if (fw.enabled) {
+                                "阻断：Wi-Fi ${fw.blockedWifi.size} 个 · 移动数据 ${fw.blockedMobile.size} 个"
+                            } else {
+                                "按应用阻断 Wi-Fi / 移动数据（${fw.backend}）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(onClick = onOpenFirewall) {
+                        Text("管理规则")
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun DnsSection(state: NetworkViewModel.UiState, viewModel: NetworkViewModel) {
     val dns = state.dns ?: return

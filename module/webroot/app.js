@@ -186,7 +186,7 @@ function setBusy(label) {
     badge.hidden = true;
     badge.textContent = '';
   }
-  ['btn-safe', 'btn-check', 'btn-log', 'btn-reset', 'btn-reset-confirm', 'btn-refresh'].forEach((id) => {
+  ['btn-safe', 'btn-check', 'btn-log', 'btn-fw-off', 'btn-reset', 'btn-reset-confirm', 'btn-refresh'].forEach((id) => {
     el(id).disabled = true;
   });
   if (!label) refreshAvailability();
@@ -196,7 +196,7 @@ let lastState = { caps: null, snapshot: null, safe: null };
 
 function refreshAvailability() {
   el('btn-safe').disabled = !(lastState.safe && lastState.safe.safe_mode);
-  ['btn-check', 'btn-log', 'btn-reset', 'btn-reset-confirm', 'btn-refresh'].forEach((id) => {
+  ['btn-check', 'btn-log', 'btn-fw-off', 'btn-reset', 'btn-reset-confirm', 'btn-refresh'].forEach((id) => {
     el(id).disabled = false;
   });
 }
@@ -269,6 +269,14 @@ el('btn-log').addEventListener('click', () =>
     el('log-body').textContent = lines.length ? lines.join('\n') : '暂无日志';
     el('log-card').hidden = false;
     return `已载入 ${lines.length} 行日志。`;
+  }),
+);
+
+el('btn-fw-off').addEventListener('click', () =>
+  void act('网络规则重置', async () => {
+    await run(['network', 'firewall', 'off']);
+    await load();
+    return '已清空网络防火墙规则（SYSFLOW_OUT）。';
   }),
 );
 

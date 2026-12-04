@@ -257,3 +257,50 @@ internal fun uidLabel(uid: Int?): String = when (uid) {
     1073 -> "网络服务 (UID 1073)"
     else -> "UID $uid"
 }
+
+/** Packages locked in UI to mirror the module's fixed protection gate (`FIXED_DENYLIST`). */
+internal val FIREWALL_PROTECTED_PACKAGES = setOf(
+    "io.sysflow",
+    "android",
+    "com.android.systemui",
+    "com.android.phone",
+    "com.android.server.telecom",
+    "com.android.settings",
+    "com.android.providers.telephony",
+)
+
+data class FirewallStatus(
+    val enabled: Boolean = false,
+    val backend: String = "iptables",
+    val ipv6: Boolean = false,
+    val jumpInstalled: Boolean = false,
+    val rulesV4: Int = 0,
+    val rulesV6: Int = 0,
+    val rulesExpected: Int = 0,
+    val blockedWifi: Set<String> = emptySet(),
+    val blockedMobile: Set<String> = emptySet(),
+    val synced: Boolean = true,
+)
+
+internal fun firewallStatus(payload: JsonObject): FirewallStatus {
+    val rules = payload["rules"] as? JsonObject
+    val blocked = payload["blocked"] as? JsonObject
+    val wifi = (blocked?.get("wifi") as? JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        .toSet()
+    val mobile = (blocked?.get("mobile") as? JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        .toSet()
+    return FirewallStatus(
+        enabled = payload["enabled"]?.jsonPrimitive?.booleanOrNull == true,
+        backend = payload["backend"]?.jsonPrimitive?.contentOrNull ?: "iptables",
+        ipv6 = payload["ipv6"]?.jsonPrimitive?.booleanOrNull == true,
+        jumpInstalled = payload["jump_installed"]?.jsonPrimitive?.booleanOrNull == true,
+        rulesV4 = rules?.get("v4")?.jsonPrimitive?.intOrNull ?: 0,
+        rulesV6 = rules?.get("v6")?.jsonPrimitive?.intOrNull ?: 0,
+        rulesExpected = rules?.get("expected")?.jsonPrimitive?.intOrNull ?: 0,
+        blockedWifi = wifi,
+        blockedMobile = mobile,
+        synced = payload["synced"]?.jsonPrimitive?.booleanOrNull != false,
+    )
+}

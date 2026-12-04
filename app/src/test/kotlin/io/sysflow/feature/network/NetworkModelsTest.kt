@@ -188,4 +188,31 @@ class NetworkModelsTest {
         assertNull(result.connections[1].pkg)
         assertEquals("Android 系统 (UID 1000)", uidLabel(result.connections[1].uid))
     }
+
+    @Test
+    fun firewallStatusParsesCountsAndBlockedSets() {
+        val fw = firewallStatus(
+            json(
+                """
+                {
+                  "enabled": true,
+                  "backend": "iptables",
+                  "ipv6": true,
+                  "jump_installed": true,
+                  "rules": { "v4": 2, "v6": 2, "expected": 2 },
+                  "blocked": { "wifi": ["com.a"], "mobile": ["com.a", "com.b"] },
+                  "synced": true
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertTrue(fw.enabled)
+        assertTrue(fw.ipv6)
+        assertTrue(fw.jumpInstalled)
+        assertEquals(2, fw.rulesV4)
+        assertEquals(2, fw.rulesV6)
+        assertEquals(setOf("com.a"), fw.blockedWifi)
+        assertEquals(setOf("com.a", "com.b"), fw.blockedMobile)
+        assertTrue(fw.synced)
+    }
 }

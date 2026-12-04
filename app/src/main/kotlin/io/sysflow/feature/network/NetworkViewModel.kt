@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import io.sysflow.core.root.SysFlowClient
 import io.sysflow.core.ui.components.ChartPoint
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -41,6 +43,9 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
         val connectionsLoading: Boolean = false,
         val connections: ConnectionsResult? = null,
         val connectionsError: String? = null,
+        val firewall: FirewallStatus? = null,
+        val firewallBusy: Boolean = false,
+        val firewallError: String? = null,
         val error: String? = null,
     )
 
@@ -61,6 +66,7 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                 // Private DNS is a verb with its own cache; no `settings` on the ROM means no card.
                 val dns = runCatching { dnsState(client.networkDns()) }.getOrNull()
                 val dataSaver = runCatching { dataSaverState(client.networkDataSaver()) }.getOrNull()
+                val firewall = runCatching { firewallStatus(client.networkFirewallStatus()) }.getOrNull()
                 NetworkRefresh(
                     values = values,
                     interfaces = interfaces,
@@ -68,6 +74,7 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                     egress = interfaces?.let(::egressOf),
                     dns = dns,
                     dataSaver = dataSaver,
+                    firewall = firewall,
                 )
             }.onSuccess { refreshed ->
                 _state.update {
@@ -79,6 +86,7 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
                         egress = refreshed.egress ?: it.egress,
                         dns = refreshed.dns ?: it.dns,
                         dataSaver = refreshed.dataSaver ?: it.dataSaver,
+                        firewall = refreshed.firewall ?: it.firewall,
                         error = null,
                     )
                 }
@@ -192,6 +200,100 @@ class NetworkViewModel(private val client: SysFlowClient) : ViewModel() {
         }
     }
 
+    fun loadFirewall() {
+        viewModelScope.launch {
+            runCatching { firewallStatus(client.networkFirewallStatus()) }
+                .onSuccess { status ->
+                    _state.update { it.copy(firewall = status, firewallError = null) }
+                }
+                .onFailure { cause ->
+                    _state.update {
+                        it.copy(firewallError = cause.message ?: "无法读取防火墙状态")
+                    }
+                }
+        }
+    }
+
+    fun setFirewallEnabled(enabled: Boolean) {
+        if (_state.value.firewallBusy) return
+        _state.update { it.copy(firewallBusy = true, firewallError = null) }
+        viewModelScope.launch {
+            runCatching {
+                val payload = buildJsonObject { put("network.firewall.enabled", enabled) }
+                client.set("network", payload, persist = true)
+                firewallStatus(client.networkFirewallStatus())
+            }.onSuccess { status ->
+                _state.update { it.copy(firewallBusy = false, firewall = status) }
+            }.onFailure { cause ->
+                _state.update {
+                    it.copy(firewallBusy = false, firewallError = cause.message ?: "防火墙开关失败")
+                }
+            }
+        }
+    }
+
+    fun toggleFirewallRule(pkg: String, wifi: Boolean? = null, mobile: Boolean? = null) {
+        if (_state.value.firewallBusy) return
+        val currentEnabled = _state.value.firewall?.enabled == true
+        _state.update { it.copy(firewallBusy = true, firewallError = null) }
+        viewModelScope.launch {
+            runCatching {
+                val payload = buildJsonObject {
+                    if (!currentEnabled && (wifi == true || mobile == true)) {
+                        put("network.firewall.enabled", true)
+                    }
+                    if (wifi != null) {
+                        put("network.firewall.block_wifi", buildJsonObject { put(pkg, wifi) })
+                    }
+                    if (mobile != null) {
+                        put("network.firewall.block_mobile", buildJsonObject { put(pkg, mobile) })
+                    }
+                }
+                client.set("network", payload, persist = true)
+                firewallStatus(client.networkFirewallStatus())
+            }.onSuccess { status ->
+                _state.update { it.copy(firewallBusy = false, firewall = status) }
+            }.onFailure { cause ->
+                _state.update {
+                    it.copy(firewallBusy = false, firewallError = cause.message ?: "防火墙规则更新失败")
+                }
+            }
+        }
+    }
+
+    fun turnFirewallOff() {
+        if (_state.value.firewallBusy) return
+        _state.update { it.copy(firewallBusy = true, firewallError = null) }
+        viewModelScope.launch {
+            runCatching {
+                client.networkFirewallOff()
+                firewallStatus(client.networkFirewallStatus())
+            }.onSuccess { status ->
+                _state.update { it.copy(firewallBusy = false, firewall = status) }
+            }.onFailure { cause ->
+                _state.update {
+                    it.copy(firewallBusy = false, firewallError = cause.message ?: "关闭防火墙失败")
+                }
+            }
+        }
+    }
+
+    fun resyncFirewall() {
+        if (_state.value.firewallBusy) return
+        _state.update { it.copy(firewallBusy = true, firewallError = null) }
+        viewModelScope.launch {
+            runCatching { firewallStatus(client.networkFirewallResync()) }
+                .onSuccess { status ->
+                    _state.update { it.copy(firewallBusy = false, firewall = status) }
+                }
+                .onFailure { cause ->
+                    _state.update {
+                        it.copy(firewallBusy = false, firewallError = cause.message ?: "重建规则失败")
+                    }
+                }
+        }
+    }
+
     fun dismissError() {
         _state.update { it.copy(error = null) }
     }
@@ -205,4 +307,5 @@ private data class NetworkRefresh(
     val egress: Egress?,
     val dns: DnsState?,
     val dataSaver: DataSaverState?,
+    val firewall: FirewallStatus?,
 )

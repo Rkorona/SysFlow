@@ -411,6 +411,9 @@ netd 在网络切换、VPN 起停、防火墙策略变更时会重建自己的�
   已落地；支持 v4/v6 同步、冷读回核对、失败回滚到上一规则快照（回滚失败则退回 `off`）、
   `network_firewall_{applied,failed,disabled}` 事件与 `EventCopy.kt` 中文标签，5 条 stub 单测全绿。
 - **Step 9** APK 防火墙页 + 危险提示 + 一键关闭 + 救援控制台入口。
+  **交付记录（2026-12-04）**：`FirewallScreen.kt`（顶部永久危险提示、总开关、无需联网的一键「立即全部关闭」弹窗、
+  每应用 Wi-Fi/移动数据双列开关与受保护应用锁定）、`NetworkScreen.kt` 入口卡、`NetworkModelsTest.kt` 单测、
+  以及 KernelSU WebUI（`module/webroot/{index.html,app.js}`）「网络规则重置」按钮均已落地。
 
 合计约 **13 人日**（P3 可在 P1/P2 上线后再评估是否投入）。
 
