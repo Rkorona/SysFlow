@@ -4,4 +4,16 @@
     <string name="nav_overview">总览</string>
     <string name="nav_modules">模块</string>
     <string name="nav_settings">设置</string>
+    <string name="autokill_channel_name">息屏自动清理</string>
+    <string name="autokill_channel_desc">监听息屏事件并在延迟后自动清理后台进程</string>
+    <string name="autokill_notification_title">SysFlow 后台清理服务</string>
+    <string name="autokill_notification_text">将在息屏后按设定策略自动清理后台</string>
+    <string name="tile_kill_label">清理后台</string>
+    <string name="tile_kill_sleep_label">清理并息屏</string>
+    <string name="quick_kill_done">已停止 %d 个后台应用</string>
+    <string name="quick_kill_failed">后台清理失败</string>
+    <string name="shortcut_kill_short">清理后台</string>
+    <string name="shortcut_kill_long">一键清理后台应用</string>
+    <string name="shortcut_kill_sleep_short">清理并息屏</string>
+    <string name="shortcut_kill_sleep_long">清理后台并立即锁屏</string>
 </resources>

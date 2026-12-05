@@ -195,7 +195,153 @@ fn emit_process_event(
     let _ = store.emit_sanitized(event);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KillLevel {
+    /// `am kill` + `am set-inactive <pkg> true` (gentle background trim).
+    Soft,
+    /// `am force-stop` (default).
+    #[default]
+    Deep,
+    /// `am force-stop` + `cmd package suspend` / `unsuspend` (suppresses persistent restarts).
+    Killer,
+}
+
+impl KillLevel {
+    pub fn parse(text: &str) -> Result<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "soft" => Ok(KillLevel::Soft),
+            "deep" => Ok(KillLevel::Deep),
+            "killer" => Ok(KillLevel::Killer),
+            _ => Err(Error::invalid_arg(format!(
+                "unknown kill level {text:?} (expected soft|deep|killer)"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KillLevel::Soft => "soft",
+            KillLevel::Deep => "deep",
+            KillLevel::Killer => "killer",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectionMode {
+    /// Stop all running non-protected apps except those in `filter_packages` (default).
+    #[default]
+    Exclude,
+    /// Stop only running non-protected apps present in `filter_packages`.
+    Include,
+}
+
+impl SelectionMode {
+    pub fn parse(text: &str) -> Result<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "exclude" => Ok(SelectionMode::Exclude),
+            "include" => Ok(SelectionMode::Include),
+            _ => Err(Error::invalid_arg(format!(
+                "unknown selection mode {text:?} (expected exclude|include)"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SelectionMode::Exclude => "exclude",
+            SelectionMode::Include => "include",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StopAllOptions {
+    pub include_foreground: bool,
+    pub level: KillLevel,
+    pub mode: SelectionMode,
+    pub filter_packages: HashSet<String>,
+}
+
+/// Build the shell script for stopping multiple packages in a single stream.
+pub(crate) fn build_stop_script(targets: &[(u32, &str)], level: KillLevel) -> String {
+    let mut script = String::new();
+    for &(user, package) in targets {
+        match level {
+            KillLevel::Soft => {
+                script.push_str(&format!(
+                    "am kill --user {user} {package}\nam set-inactive --user {user} {package} true 2>/dev/null || true\n"
+                ));
+            }
+            KillLevel::Deep => {
+                script.push_str(&format!("am force-stop --user {user} {package}\n"));
+            }
+            KillLevel::Killer => {
+                script.push_str(&format!(
+                    "am force-stop --user {user} {package}\n(cmd package suspend --user {user} {package} 2>/dev/null && cmd package unsuspend --user {user} {package} 2>/dev/null) || true\n"
+                ));
+            }
+        }
+    }
+    script.push_str("exit 0\n");
+    script
+}
+
+fn execute_stop_single(user: u32, package: &str, level: KillLevel) -> Result<()> {
+    let user_str = user.to_string();
+    match level {
+        KillLevel::Soft => {
+            command::run("am", &["kill", "--user", &user_str, package], AM_TIMEOUT)?;
+            let _ = command::run(
+                "am",
+                &["set-inactive", "--user", &user_str, package, "true"],
+                AM_TIMEOUT,
+            );
+            Ok(())
+        }
+        KillLevel::Deep => {
+            command::run(
+                "am",
+                &["force-stop", "--user", &user_str, package],
+                AM_TIMEOUT,
+            )?;
+            Ok(())
+        }
+        KillLevel::Killer => {
+            command::run(
+                "am",
+                &["force-stop", "--user", &user_str, package],
+                AM_TIMEOUT,
+            )?;
+            if command::run(
+                "cmd",
+                &["package", "suspend", "--user", &user_str, package],
+                AM_TIMEOUT,
+            )
+            .is_ok()
+            {
+                let _ = command::run(
+                    "cmd",
+                    &["package", "unsuspend", "--user", &user_str, package],
+                    AM_TIMEOUT,
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
 pub fn stop(fs: &Sysfs, data_dir: &Path, target: &Target, user: Option<u32>) -> Result<Value> {
+    stop_with_level(fs, data_dir, target, user, KillLevel::Deep)
+}
+
+pub fn stop_with_level(
+    fs: &Sysfs,
+    data_dir: &Path,
+    target: &Target,
+    user: Option<u32>,
+    level: KillLevel,
+) -> Result<Value> {
     let resolved = resolve(fs, data_dir, target, user)?;
     let package = match target {
         Target::Package(package) => package.clone(),
@@ -206,10 +352,18 @@ pub fn stop(fs: &Sysfs, data_dir: &Path, target: &Target, user: Option<u32>) -> 
     };
     validate_package(&package)?;
 
+    let user_protected = crate::app::state::load(Some(&data_dir.join("state"))).protected;
+    if user_protected.contains(&package) {
+        return Err(Error::invalid_arg(format!(
+            "refusing to modify {package}: user protected"
+        )));
+    }
+
     if resolved.is_empty() {
         return Ok(json!({
             "package": package,
             "user": user.unwrap_or(0),
+            "level": level.as_str(),
             "pids_before": [],
             "pids_after": [],
             "verified": true,
@@ -220,11 +374,7 @@ pub fn stop(fs: &Sysfs, data_dir: &Path, target: &Target, user: Option<u32>) -> 
 
     let user = user.unwrap_or(resolved[0].info.uid / 100_000);
     let pids_before: Vec<u32> = resolved.iter().map(|target| target.info.pid).collect();
-    command::run(
-        "am",
-        &["force-stop", "--user", &user.to_string(), &package],
-        AM_TIMEOUT,
-    )?;
+    execute_stop_single(user, &package, level)?;
 
     let started = Instant::now();
     let pids_after = loop {
@@ -243,7 +393,8 @@ pub fn stop(fs: &Sysfs, data_dir: &Path, target: &Target, user: Option<u32>) -> 
     log_action(
         data_dir,
         format!(
-            "process stop package={package} user={user} before={pids_before:?} after={pids_after:?}"
+            "process stop package={package} user={user} level={} before={pids_before:?} after={pids_after:?}",
+            level.as_str()
         ),
     );
     emit_process_event(
@@ -255,16 +406,18 @@ pub fn stop(fs: &Sysfs, data_dir: &Path, target: &Target, user: Option<u32>) -> 
             "Process stop incomplete"
         },
         if verified {
-            format!("Force-stopped {package} (user {user}).")
+            format!("Stopped {package} (user {user}, level {}).", level.as_str())
         } else {
             format!(
-                "Force-stop requested for {package} (user {user}), surviving pids: {pids_after:?}."
+                "Stop ({}) requested for {package} (user {user}), surviving pids: {pids_after:?}.",
+                level.as_str()
             )
         },
         json!({
             "action": "stop",
             "target": package,
             "user": user,
+            "level": level.as_str(),
             "pids_before": pids_before,
             "pids_after": pids_after,
             "verified": verified,
@@ -273,6 +426,7 @@ pub fn stop(fs: &Sysfs, data_dir: &Path, target: &Target, user: Option<u32>) -> 
     Ok(json!({
         "package": package,
         "user": user,
+        "level": level.as_str(),
         "pids_before": pids_before,
         "pids_after": pids_after,
         "verified": verified,
@@ -709,14 +863,31 @@ pub(crate) struct StopAllSelection {
 
 /// Everything `stop-all` may stop: a live app package, not protected, and — unless asked — not the
 /// package that is on screen right now.
+#[cfg(test)]
 pub(crate) fn select_stoppable(
     fs: &Sysfs,
     data_dir: &Path,
     include_foreground: bool,
 ) -> Result<StopAllSelection> {
+    select_stoppable_with_options(
+        fs,
+        data_dir,
+        &StopAllOptions {
+            include_foreground,
+            ..Default::default()
+        },
+    )
+}
+
+pub(crate) fn select_stoppable_with_options(
+    fs: &Sysfs,
+    data_dir: &Path,
+    options: &StopAllOptions,
+) -> Result<StopAllSelection> {
     let (infos, unreadable) = scan::read_all(fs)?;
     let packages = packages::read(fs, data_dir);
-    let foreground = if include_foreground {
+    let user_protected = crate::app::state::load(Some(&data_dir.join("state"))).protected;
+    let foreground = if options.include_foreground {
         None
     } else {
         foreground::current(data_dir).package
@@ -734,12 +905,25 @@ pub(crate) fn select_stoppable(
         };
         if model::protected_reason(info.uid, info.pid, info.kthread, &info.name, Some(&package))
             .is_some()
+            || user_protected.contains(&package)
         {
             selection.skipped_protected += 1;
             continue;
         }
         if selection.foreground.as_deref() == Some(package.as_str()) {
             continue;
+        }
+        match options.mode {
+            SelectionMode::Exclude => {
+                if options.filter_packages.contains(&package) {
+                    continue;
+                }
+            }
+            SelectionMode::Include => {
+                if !options.filter_packages.contains(&package) {
+                    continue;
+                }
+            }
         }
         selection.packages.entry(package).or_default().push(info);
     }
@@ -750,19 +934,41 @@ pub(crate) fn select_stoppable(
 ///
 /// The protection gate decides the set, so "all" never touches protected processes: kernel and
 /// platform processes have no package to stop, and the denylist / SysFlow itself are refused by
-/// `select_stoppable`. The foreground package is kept unless `include_foreground`. All `am` calls
-/// run first, then one shared verification window covers every targeted PID; a package whose `am`
-/// call failed is reported in `failed` and excluded from the verification.
+/// `select_stoppable`. The foreground package is kept unless `include_foreground`.
 pub fn stop_all(fs: &Sysfs, data_dir: &Path, include_foreground: bool) -> Result<Value> {
+    stop_all_with_options(
+        fs,
+        data_dir,
+        &StopAllOptions {
+            include_foreground,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn stop_all_with_options(
+    fs: &Sysfs,
+    data_dir: &Path,
+    options: &StopAllOptions,
+) -> Result<Value> {
     let started = Instant::now();
-    let selection = select_stoppable(fs, data_dir, include_foreground)?;
+    let selection = select_stoppable_with_options(fs, data_dir, options)?;
     let package_count = selection.packages.len();
 
     if package_count == 0 {
-        log_action(data_dir, "process stop-all packages=0".to_string());
+        log_action(
+            data_dir,
+            format!(
+                "process stop-all packages=0 level={} mode={}",
+                options.level.as_str(),
+                options.mode.as_str()
+            ),
+        );
         return Ok(json!({
             "stopped": [],
             "packages": 0,
+            "level": options.level.as_str(),
+            "mode": options.mode.as_str(),
             "skipped_protected": selection.skipped_protected,
             "skipped_unreadable": selection.unreadable,
             "skipped_foreground": selection.foreground,
@@ -773,7 +979,7 @@ pub fn stop_all(fs: &Sysfs, data_dir: &Path, include_foreground: bool) -> Result
         }));
     }
 
-    let mut stopped: Vec<String> = Vec::new();
+    let mut valid_targets: Vec<(u32, &str)> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
     let mut pids_before = 0usize;
     for (package, procs) in &selection.packages {
@@ -783,13 +989,23 @@ pub fn stop_all(fs: &Sysfs, data_dir: &Path, include_foreground: bool) -> Result
             continue;
         }
         let user = procs[0].uid / 100_000;
-        match command::run(
-            "am",
-            &["force-stop", "--user", &user.to_string(), package],
-            AM_TIMEOUT,
-        ) {
-            Ok(_) => stopped.push(package.clone()),
-            Err(error) => failed.push(json!({"package": package, "error": error.to_string()})),
+        valid_targets.push((user, package.as_str()));
+    }
+
+    let mut stopped: Vec<String> = Vec::new();
+    if !valid_targets.is_empty() {
+        let script = build_stop_script(&valid_targets, options.level);
+        if command::run_with_stdin("sh", &[], &script, AM_TIMEOUT).is_ok() {
+            stopped.extend(valid_targets.iter().map(|(_, pkg)| (*pkg).to_string()));
+        } else {
+            for (user, package) in valid_targets {
+                match execute_stop_single(user, package, options.level) {
+                    Ok(()) => stopped.push(package.to_string()),
+                    Err(error) => {
+                        failed.push(json!({"package": package, "error": error.to_string()}))
+                    }
+                }
+            }
         }
     }
 
@@ -817,7 +1033,9 @@ pub fn stop_all(fs: &Sysfs, data_dir: &Path, include_foreground: bool) -> Result
     log_action(
         data_dir,
         format!(
-            "process stop-all packages={package_count} stopped={} failed={} before={pids_before} after={}",
+            "process stop-all packages={package_count} level={} mode={} stopped={} failed={} before={pids_before} after={}",
+            options.level.as_str(),
+            options.mode.as_str(),
             stopped.len(),
             failed.len(),
             pids_after.len()
@@ -832,10 +1050,15 @@ pub fn stop_all(fs: &Sysfs, data_dir: &Path, include_foreground: bool) -> Result
             "Stop-all incomplete"
         },
         if verified {
-            format!("Force-stopped {} packages.", stopped.len())
+            format!(
+                "Stopped {} packages (level {}).",
+                stopped.len(),
+                options.level.as_str()
+            )
         } else {
             format!(
-                "Stop-all requested for {} packages, {} pids survived.",
+                "Stop-all ({}) requested for {} packages, {} pids survived.",
+                options.level.as_str(),
                 stopped.len(),
                 pids_after.len()
             )
@@ -843,6 +1066,8 @@ pub fn stop_all(fs: &Sysfs, data_dir: &Path, include_foreground: bool) -> Result
         json!({
             "action": "stop_all",
             "target": "stop-all",
+            "level": options.level.as_str(),
+            "mode": options.mode.as_str(),
             "packages": package_count,
             "stopped": stopped.len(),
             "skipped_protected": selection.skipped_protected,
@@ -853,6 +1078,8 @@ pub fn stop_all(fs: &Sysfs, data_dir: &Path, include_foreground: bool) -> Result
     Ok(json!({
         "stopped": stopped,
         "packages": package_count,
+        "level": options.level.as_str(),
+        "mode": options.mode.as_str(),
         "skipped_protected": selection.skipped_protected,
         "skipped_unreadable": selection.unreadable,
         "skipped_foreground": selection.foreground,
@@ -1554,5 +1781,90 @@ mod tests {
         assert_eq!(events[0].category, "action");
         assert_eq!(events[0].metadata["action"], "oom");
         assert_eq!(events[0].metadata["applied"], 300);
+    }
+
+    #[test]
+    fn kill_level_and_selection_mode_parse_and_build_scripts() {
+        assert_eq!(KillLevel::parse("soft").unwrap(), KillLevel::Soft);
+        assert_eq!(KillLevel::parse("DEEP").unwrap(), KillLevel::Deep);
+        assert_eq!(KillLevel::parse("killer").unwrap(), KillLevel::Killer);
+        assert!(KillLevel::parse("invalid").is_err());
+
+        assert_eq!(SelectionMode::parse("exclude").unwrap(), SelectionMode::Exclude);
+        assert_eq!(SelectionMode::parse("INCLUDE").unwrap(), SelectionMode::Include);
+        assert!(SelectionMode::parse("other").is_err());
+
+        let targets = [(0u32, "com.example.a"), (10u32, "com.example.b")];
+        let soft = build_stop_script(&targets, KillLevel::Soft);
+        assert!(soft.contains("am kill --user 0 com.example.a"));
+        assert!(soft.contains("am set-inactive --user 10 com.example.b true"));
+
+        let killer = build_stop_script(&targets, KillLevel::Killer);
+        assert!(killer.contains("am force-stop --user 0 com.example.a"));
+        assert!(killer.contains("cmd package suspend --user 10 com.example.b"));
+        assert!(killer.contains("cmd package unsuspend --user 10 com.example.b"));
+    }
+
+    #[test]
+    fn stop_all_options_support_include_exclude_oem_and_user_protected() {
+        let root = temp("stop-all-options");
+        add_process(&root, 10101, "com.example.game", 10101);
+        add_process(&root, 10102, "com.example.chat", 10102);
+        add_process(&root, 10103, "com.example.music", 10103);
+        add_process(&root, 10104, "com.miui.powerkeeper", 10104);
+        write(
+            &root,
+            "data/system/packages.list",
+            "com.example.game 10101 0 /data 0 0 1 0 0 0\n\
+             com.example.chat 10102 0 /data 0 0 1 0 0 0\n\
+             com.example.music 10103 0 /data 0 0 1 0 0 0\n\
+             com.miui.powerkeeper 10104 0 /data 0 0 1 0 0 0\n",
+        );
+        let fs = Sysfs::new(&root);
+        let data = root.join("data-dir");
+        // Mark com.example.chat as user-protected via app/state.
+        crate::app::state::protect(Some(&data.join("state")), "com.example.chat", true);
+
+        // Exclude mode: skips OEM critical (powerkeeper), user-protected (chat), and filter_packages (music).
+        let mut exclude_set = HashSet::new();
+        exclude_set.insert("com.example.music".to_string());
+        let excluded = select_stoppable_with_options(
+            &fs,
+            &data,
+            &StopAllOptions {
+                include_foreground: true,
+                level: KillLevel::Soft,
+                mode: SelectionMode::Exclude,
+                filter_packages: exclude_set,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            excluded.packages.keys().collect::<Vec<_>>(),
+            ["com.example.game"]
+        );
+        assert_eq!(excluded.skipped_protected, 2);
+
+        // Include mode: only targets filter_packages, still refusing protected apps (powerkeeper, chat).
+        let mut include_set = HashSet::new();
+        include_set.insert("com.example.music".to_string());
+        include_set.insert("com.example.chat".to_string());
+        include_set.insert("com.miui.powerkeeper".to_string());
+        let included = select_stoppable_with_options(
+            &fs,
+            &data,
+            &StopAllOptions {
+                include_foreground: true,
+                level: KillLevel::Killer,
+                mode: SelectionMode::Include,
+                filter_packages: include_set,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            included.packages.keys().collect::<Vec<_>>(),
+            ["com.example.music"]
+        );
+        assert_eq!(included.skipped_protected, 2);
     }
 }

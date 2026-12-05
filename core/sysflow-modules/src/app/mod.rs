@@ -36,15 +36,7 @@ pub const DU_BINARIES: &[&str] = &["/system/bin/du", "/system/xbin/du", "/system
 
 /// Fixed denylist (§5.1) — critical packages that cannot be disabled/hidden/uninstalled without
 /// risking a soft-brick or locking the user out of recovery.
-pub const FIXED_DENYLIST: &[&str] = &[
-    "android",
-    "com.android.systemui",
-    "com.android.phone",
-    "com.android.telecom",
-    "com.android.packageinstaller",
-    "com.android.permissioncontroller",
-    "io.sysflow",
-];
+pub const FIXED_DENYLIST: &[&str] = crate::process::model::PROTECTED_PACKAGES;
 
 /// One external command: (resolved executable, argv, timeout) -> stdout.
 pub type CommandRunner<'a> = dyn Fn(&str, &[&str], Duration) -> Result<String> + 'a;

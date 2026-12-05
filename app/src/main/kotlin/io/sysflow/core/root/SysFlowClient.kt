@@ -192,22 +192,45 @@ class SysFlowClient(private val root: RootExecutor) {
         parseEnvelope<JsonObject>(run("process", "get", pid.toString())).jsonObject
 
     /** Force-stop a package (protocol §3.25). `user` is only needed for multi-user ambiguity. */
-    suspend fun processStop(target: String, user: Int? = null): JsonObject {
+    suspend fun processStop(
+        target: String,
+        user: Int? = null,
+        level: String? = null,
+    ): JsonObject {
         val args = buildList {
             add("process"); add("stop"); add(target)
             user?.let { add("--user"); add(it.toString()) }
+            level?.let { add("--level"); add(it) }
         }
         return parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
     }
 
-    /** Force-stop every unprotected app package (`process stop-all`); foreground kept by default. */
-    suspend fun processStopAll(includeForeground: Boolean = false): JsonObject {
+    /**
+     * Force-stop app packages (`process stop-all`); foreground kept by default.
+     * Supports `level` (`soft|deep|killer`), `mode` (`exclude|include`), and `packages`.
+     */
+    suspend fun processStopAll(
+        includeForeground: Boolean = false,
+        level: String? = null,
+        mode: String? = null,
+        packages: Collection<String> = emptyList(),
+    ): JsonObject {
         val args = buildList {
             add("process"); add("stop-all")
             if (includeForeground) add("--foreground")
+            level?.let { add("--level"); add(it) }
+            mode?.let { add("--mode"); add(it) }
+            if (packages.isNotEmpty()) {
+                add("--packages")
+                add(packages.joinToString(","))
+            }
         }
         return parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
     }
+
+    /** Put the screen to sleep via root `input keyevent 223` (used by Kill+Sleep quick actions). */
+    suspend fun sleepDevice(): Boolean =
+        root.exec("input keyevent 223").isSuccess
 
     /** Set `oom_score_adj` (`-1000..=1000`), high risk and never persisted. */
     suspend fun processOom(target: String, adjustment: Int): JsonObject =

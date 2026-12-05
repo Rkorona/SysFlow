@@ -3,16 +3,22 @@
 //! The CLI only parses arguments; resolution, protection, identity re-checks and read-back all live
 //! in `sysflow_modules::process::actions`, where they are covered by host tests.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use sysflow_core::error::{Error, Result};
 use sysflow_core::registry::Registry;
 
-use sysflow_modules::process::actions::{self, Target};
+use sysflow_modules::process::actions::{self, KillLevel, SelectionMode, StopAllOptions, Target};
 
 pub fn stop(reg: &Registry, rest: &[&str]) -> Result<Value> {
     let (target, user) = target_and_user(rest, "stop")?;
-    actions::stop(&reg.ctx().sysfs, &reg.ctx().data_dir, &target, user)
+    let level = match flag(rest, "--level") {
+        Some(value) => KillLevel::parse(value)?,
+        None => KillLevel::Deep,
+    };
+    actions::stop_with_level(&reg.ctx().sysfs, &reg.ctx().data_dir, &target, user, level)
 }
 
 pub fn oom(reg: &Registry, rest: &[&str]) -> Result<Value> {
@@ -99,7 +105,7 @@ fn positionals<'a>(rest: &[&'a str]) -> Vec<&'a str> {
             skip_next = false;
             continue;
         }
-        if *arg == "--user" {
+        if matches!(*arg, "--user" | "--level" | "--mode" | "--packages") {
             skip_next = true;
             continue;
         }
@@ -116,10 +122,36 @@ fn flag<'a>(args: &[&'a str], name: &str) -> Option<&'a str> {
     args.get(position + 1).copied()
 }
 
-/// `process stop-all [--foreground]` — no target; the module selects the packages.
+/// `process stop-all [--foreground] [--level soft|deep|killer] [--mode exclude|include] [--packages pkg1,pkg2]`
 pub fn stop_all(reg: &Registry, rest: &[&str]) -> Result<Value> {
     let include_foreground = rest.contains(&"--foreground");
-    actions::stop_all(&reg.ctx().sysfs, &reg.ctx().data_dir, include_foreground)
+    let level = match flag(rest, "--level") {
+        Some(value) => KillLevel::parse(value)?,
+        None => KillLevel::Deep,
+    };
+    let mode = match flag(rest, "--mode") {
+        Some(value) => SelectionMode::parse(value)?,
+        None => SelectionMode::Exclude,
+    };
+    let filter_packages: HashSet<String> = flag(rest, "--packages")
+        .map(|list| {
+            list.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    actions::stop_all_with_options(
+        &reg.ctx().sysfs,
+        &reg.ctx().data_dir,
+        &StopAllOptions {
+            include_foreground,
+            level,
+            mode,
+            filter_packages,
+        },
+    )
 }
 
 #[cfg(test)]

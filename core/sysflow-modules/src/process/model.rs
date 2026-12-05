@@ -228,12 +228,45 @@ pub fn is_realtime_policy(policy: i32) -> bool {
 /// action target. UID < 10 000 already covers most platform processes; this list is the supplement
 /// for system apps that run under an app UID. Mirrors `docs/process-module-plan.md`〈保护名单〉.
 pub const PROTECTED_PACKAGES: &[&str] = &[
+    // === AOSP Core ===
     "android",
     "com.android.systemui",
     "com.android.phone",
     "com.android.server.telecom",
+    "com.android.telecom",
     "com.android.bluetooth",
     "com.android.nfc",
+    "com.android.providers.downloads",
+    "com.android.providers.media",
+    "com.android.providers.settings",
+    "com.android.packageinstaller",
+    "com.android.permissioncontroller",
+    // === SysFlow ===
+    "io.sysflow",
+    // === Google Services / MicroG ===
+    "com.google.android.gms",
+    "com.google.android.gsf",
+    "org.microg.gms.droidguard",
+    "com.google.android.packageinstaller",
+    // === MIUI / HyperOS ===
+    "com.miui.securitycenter",
+    "com.miui.powerkeeper",
+    "com.miui.guardprovider",
+    "com.xiaomi.finddevice",
+    "com.miui.core",
+    "com.miui.home",
+    // === One UI ===
+    "com.samsung.android.lool",
+    "com.samsung.android.securitylogagent",
+    "com.samsung.android.biometrics.app.setting",
+    "com.samsung.android.incallui",
+    "com.samsung.android.sm_cn",
+    // === ColorOS / OxygenOS ===
+    "com.coloros.safecenter",
+    "com.oplus.battery",
+    "com.oplus.safe",
+    // === EMUI ===
+    "com.huawei.systemmanager",
 ];
 
 /// Why a process may not be the target of `stop` / `oom` / `renice` / `sched` / `cpuset` / `freeze`.

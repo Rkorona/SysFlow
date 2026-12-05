@@ -77,15 +77,8 @@ fn check_installed_and_protection(
     }
 
     let app_state = state::load(ctx.state_dir);
-    let launcher = protection::resolve_launcher(ctx.fs, ctx.run);
-    let ime = protection::resolve_ime(ctx.fs, ctx.run);
-    let prot = protection::evaluate(
-        package,
-        meta.map(|m| m.uid),
-        &app_state.protected,
-        launcher.as_deref(),
-        ime.as_deref(),
-    );
+    let roles = protection::resolve_roles(ctx.fs, ctx.run);
+    let prot = protection::evaluate_roles(package, meta.map(|m| m.uid), &app_state.protected, &roles);
     protection::enforce(&prot, package, force)?;
     Ok(meta.and_then(|m| m.data_dir.clone()))
 }

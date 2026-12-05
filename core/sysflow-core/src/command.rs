@@ -22,13 +22,33 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(8);
 /// A killed command is reported as an `io` timeout error rather than as empty output, so callers can
 /// tell "nothing to report" from "the call failed".
 pub fn run(bin: &str, args: &[&str], timeout: Duration) -> Result<String> {
+    run_inner(bin, args, None, timeout)
+}
+
+/// Run `bin args...` with `input` written to stdin on a single stream, killing it after `timeout`.
+pub fn run_with_stdin(bin: &str, args: &[&str], input: &str, timeout: Duration) -> Result<String> {
+    run_inner(bin, args, Some(input), timeout)
+}
+
+fn run_inner(bin: &str, args: &[&str], input: Option<&str>, timeout: Duration) -> Result<String> {
     let mut child = Command::new(bin)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| Error::io(format!("cannot run {bin} {}: {e}", args.join(" "))))?;
+    let writer = input.and_then(|text| {
+        let mut stdin = child.stdin.take()?;
+        let bytes = text.as_bytes().to_vec();
+        Some(thread::spawn(move || {
+            let _ = std::io::Write::write_all(&mut stdin, &bytes);
+        }))
+    });
     let mut stdout = child
         .stdout
         .take()
@@ -53,6 +73,9 @@ pub fn run(bin: &str, args: &[&str], timeout: Duration) -> Result<String> {
     let read = std::io::Read::read_to_string(&mut stdout, &mut text);
     let _ = done_tx.send(());
     let _ = watchdog.join();
+    if let Some(handle) = writer {
+        let _ = handle.join();
+    }
     read.map_err(|e| Error::io(format!("read {bin} output: {e}")))?;
 
     let status = match guard.lock() {

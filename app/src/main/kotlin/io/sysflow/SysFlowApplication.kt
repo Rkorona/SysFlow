@@ -13,6 +13,8 @@ import io.sysflow.feature.adaptive.AdaptiveViewModel
 import io.sysflow.feature.home.AppViewModel
 import io.sysflow.feature.settings.SettingsViewModel
 import io.sysflow.feature.mem.MemViewModel
+import io.sysflow.feature.process.AutoKillService
+import io.sysflow.feature.process.AutoKillStore
 import io.sysflow.feature.process.ProcessTuningStore
 import io.sysflow.feature.process.ProcessViewModel
 import io.sysflow.feature.display.DisplayViewModel
@@ -41,6 +43,7 @@ internal val appModule = module {
     single<EventSource> { SysFlowClientEventSource(get()) }
     single { EventRepository(get(), get()) }
     single { ProcessTuningStore(androidContext()) }
+    single { AutoKillStore(androidContext()) }
     viewModel { AppViewModel(get(), get()) }
     viewModel { CpuViewModel(get()) }
     viewModel { CpusetViewModel(get()) }
@@ -64,5 +67,6 @@ class SysFlowApplication : Application() {
             androidContext(this@SysFlowApplication)
             modules(appModule)
         }
+        AutoKillService.sync(this)
     }
 }

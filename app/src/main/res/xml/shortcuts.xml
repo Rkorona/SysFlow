@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_kill"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_kill_short"
+        android:shortcutLongLabel="@string/shortcut_kill_long">
+        <intent
+            android:action="io.sysflow.action.QUICK_KILL"
+            android:targetPackage="io.sysflow"
+            android:targetClass="io.sysflow.feature.process.ProcessShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="kill_and_sleep"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_kill_sleep_short"
+        android:shortcutLongLabel="@string/shortcut_kill_sleep_long">
+        <intent
+            android:action="io.sysflow.action.KILL_AND_SLEEP"
+            android:targetPackage="io.sysflow"
+            android:targetClass="io.sysflow.feature.process.ProcessShortcutActivity" />
+    </shortcut>
+</shortcuts>

@@ -37,13 +37,32 @@ impl ProtectionInfo {
     }
 }
 
-/// Evaluate protection status for `package` (with optional `uid`).
-pub fn evaluate(
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DynamicRoles {
+    pub launcher: Option<String>,
+    pub ime: Option<String>,
+    pub dialer: Option<String>,
+    pub sms: Option<String>,
+    pub alarm: Option<String>,
+}
+
+/// Resolve all dynamic critical role packages (launcher, IME, dialer, SMS, alarm).
+pub fn resolve_roles(fs: &Sysfs, run: &CommandRunner<'_>) -> DynamicRoles {
+    DynamicRoles {
+        launcher: resolve_launcher(fs, run),
+        ime: resolve_ime(fs, run),
+        dialer: resolve_dialer(fs, run),
+        sms: resolve_sms(fs, run),
+        alarm: resolve_alarm(fs, run),
+    }
+}
+
+/// Evaluate protection status for `package` (with optional `uid`) using full dynamic roles.
+pub fn evaluate_roles(
     package: &str,
     uid: Option<u32>,
     user_protected: &BTreeSet<String>,
-    launcher: Option<&str>,
-    ime: Option<&str>,
+    roles: &DynamicRoles,
 ) -> ProtectionInfo {
     if uid.is_some_and(|u| u < 10_000) {
         return ProtectionInfo {
@@ -69,7 +88,7 @@ pub fn evaluate(
             bypassable: false,
         };
     }
-    if launcher.is_some_and(|l| l == package) {
+    if roles.launcher.as_deref() == Some(package) {
         return ProtectionInfo {
             protected: true,
             reason: Some("current launcher"),
@@ -77,10 +96,34 @@ pub fn evaluate(
             bypassable: true,
         };
     }
-    if ime.is_some_and(|i| i == package) {
+    if roles.ime.as_deref() == Some(package) {
         return ProtectionInfo {
             protected: true,
             reason: Some("current ime"),
+            needs_force: true,
+            bypassable: true,
+        };
+    }
+    if roles.dialer.as_deref() == Some(package) {
+        return ProtectionInfo {
+            protected: true,
+            reason: Some("current dialer"),
+            needs_force: true,
+            bypassable: true,
+        };
+    }
+    if roles.sms.as_deref() == Some(package) {
+        return ProtectionInfo {
+            protected: true,
+            reason: Some("current sms"),
+            needs_force: true,
+            bypassable: true,
+        };
+    }
+    if roles.alarm.as_deref() == Some(package) {
+        return ProtectionInfo {
+            protected: true,
+            reason: Some("current alarm"),
             needs_force: true,
             bypassable: true,
         };
@@ -99,6 +142,22 @@ pub fn evaluate(
         needs_force: false,
         bypassable: true,
     }
+}
+
+/// Evaluate protection status for `package` (with optional `uid`).
+pub fn evaluate(
+    package: &str,
+    uid: Option<u32>,
+    user_protected: &BTreeSet<String>,
+    launcher: Option<&str>,
+    ime: Option<&str>,
+) -> ProtectionInfo {
+    let roles = DynamicRoles {
+        launcher: launcher.map(str::to_string),
+        ime: ime.map(str::to_string),
+        ..Default::default()
+    };
+    evaluate_roles(package, uid, user_protected, &roles)
 }
 
 /// Enforce the protection gate before a mutating action.
@@ -174,4 +233,63 @@ pub fn resolve_ime(fs: &Sysfs, run: &CommandRunner<'_>) -> Option<String> {
     }
     let pkg = trimmed.split('/').next()?;
     is_package_name(pkg).then(|| pkg.to_string())
+}
+
+fn resolve_role_holder(fs: &Sysfs, run: &CommandRunner<'_>, role: &str) -> Option<String> {
+    let cmd = binary(fs, CMD_BINARIES)?;
+    let out = run(
+        &fs.resolve(cmd).to_string_lossy(),
+        &["role", "get-role-holders", role],
+        GATE_TIMEOUT,
+    )
+    .ok()?;
+    out.split(|c: char| c.is_whitespace() || c == ',')
+        .map(str::trim)
+        .find(|pkg| is_package_name(pkg))
+        .map(str::to_string)
+}
+
+fn resolve_activity_intent(
+    fs: &Sysfs,
+    run: &CommandRunner<'_>,
+    action: &str,
+) -> Option<String> {
+    let args = &["package", "resolve-activity", "--brief", "-a", action];
+    let out = if let Some(cmd) = binary(fs, CMD_BINARIES) {
+        run(&fs.resolve(cmd).to_string_lossy(), args, GATE_TIMEOUT).ok()
+    } else if let Some(pm) = binary(fs, PM_BINARIES) {
+        run(&fs.resolve(pm).to_string_lossy(), &args[1..], GATE_TIMEOUT).ok()
+    } else {
+        None
+    }?;
+    let last = out.lines().last()?.trim();
+    let pkg = last.split('/').next()?;
+    is_package_name(pkg).then(|| pkg.to_string())
+}
+
+/// Resolve current default dialer package.
+pub fn resolve_dialer(fs: &Sysfs, run: &CommandRunner<'_>) -> Option<String> {
+    resolve_role_holder(fs, run, "android.app.role.DIALER")
+        .or_else(|| resolve_activity_intent(fs, run, "android.intent.action.DIAL"))
+}
+
+/// Resolve current default SMS package.
+pub fn resolve_sms(fs: &Sysfs, run: &CommandRunner<'_>) -> Option<String> {
+    resolve_role_holder(fs, run, "android.app.role.SMS").or_else(|| {
+        let settings = binary(fs, SETTINGS_BINARIES)?;
+        let out = run(
+            &fs.resolve(settings).to_string_lossy(),
+            &["get", "secure", "sms_default_application"],
+            GATE_TIMEOUT,
+        )
+        .ok()?;
+        let trimmed = out.trim();
+        let pkg = trimmed.split('/').next()?;
+        is_package_name(pkg).then(|| pkg.to_string())
+    })
+}
+
+/// Resolve current default alarm clock package.
+pub fn resolve_alarm(fs: &Sysfs, run: &CommandRunner<'_>) -> Option<String> {
+    resolve_activity_intent(fs, run, "android.intent.action.SET_ALARM")
 }

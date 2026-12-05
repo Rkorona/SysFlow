@@ -396,3 +396,47 @@ fn clear_data_and_uninstall_require_yes_and_export_copies_apks() {
     let safe_err = export::apply_list(&act, true, &list_file, 0, true).unwrap_err();
     assert_eq!(safe_err.code, sysflow_core::error::ErrorCode::SafeMode);
 }
+
+#[test]
+fn dynamic_roles_protect_dialer_sms_and_alarm() {
+    let root = temp("roles");
+    write(&root, "system/bin/cmd", "");
+    write(&root, "system/bin/settings", "");
+    let runner = |_exe: &str, args: &[&str], _timeout: Duration| -> sysflow_core::Result<String> {
+        match args {
+            ["package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"] => {
+                Ok("com.example.launcher/.Main\n".into())
+            }
+            ["get", "secure", "default_input_method"] => Ok("com.example.ime/.Service\n".into()),
+            ["role", "get-role-holders", "android.app.role.DIALER"] => {
+                Ok("com.example.dialer\n".into())
+            }
+            ["role", "get-role-holders", "android.app.role.SMS"] => {
+                Ok("com.example.sms\n".into())
+            }
+            ["package", "resolve-activity", "--brief", "-a", "android.intent.action.SET_ALARM"] => {
+                Ok("com.example.alarm/.AlarmActivity\n".into())
+            }
+            _ => Err(Error::io(format!("unexpected: {args:?}"))),
+        }
+    };
+
+    let sysfs = Sysfs::new(&root);
+    let roles = protection::resolve_roles(&sysfs, &runner);
+    assert_eq!(roles.launcher.as_deref(), Some("com.example.launcher"));
+    assert_eq!(roles.ime.as_deref(), Some("com.example.ime"));
+    assert_eq!(roles.dialer.as_deref(), Some("com.example.dialer"));
+    assert_eq!(roles.sms.as_deref(), Some("com.example.sms"));
+    assert_eq!(roles.alarm.as_deref(), Some("com.example.alarm"));
+
+    let empty = std::collections::BTreeSet::new();
+    let dialer_prot = protection::evaluate_roles("com.example.dialer", Some(10150), &empty, &roles);
+    assert!(dialer_prot.protected);
+    assert_eq!(dialer_prot.reason, Some("current dialer"));
+    assert!(dialer_prot.bypassable);
+
+    let oem_prot = protection::evaluate_roles("com.samsung.android.lool", Some(10151), &empty, &roles);
+    assert!(oem_prot.protected);
+    assert_eq!(oem_prot.reason, Some("system critical package"));
+    assert!(!oem_prot.bypassable);
+}

@@ -210,15 +210,8 @@ pub fn get_with(
     let uid = meta.map(|m| m.uid);
 
     let app_state = state::load(state_dir);
-    let launcher = protection::resolve_launcher(fs, run);
-    let ime = protection::resolve_ime(fs, run);
-    let prot = protection::evaluate(
-        package,
-        uid,
-        &app_state.protected,
-        launcher.as_deref(),
-        ime.as_deref(),
-    );
+    let roles = protection::resolve_roles(fs, run);
+    let prot = protection::evaluate_roles(package, uid, &app_state.protected, &roles);
 
     Ok(json!({
         "package": package,
