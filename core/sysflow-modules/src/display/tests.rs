@@ -1039,3 +1039,25 @@ fn a_sample_omits_what_the_device_did_not_answer() {
     let sample = history::sample(&Sysfs::new(&root), &root.join("state"), &never);
     assert!(sample.is_empty(), "{sample:?}");
 }
+
+#[test]
+fn active_sf_display_mode_and_supported_modes_avoid_one_based_mode_id_offset() {
+    // Real Android 16 dump: `mActiveModeId=9` is 1-based (`supportedModes` id=9 -> 80 Hz, sfModeId=8),
+    // while `mSfDisplayModes` `DisplayMode{id=9}` is 0-based (60 Hz). Both `mActiveSfDisplayMode`
+    // and `supportedModes` must resolve to 80 Hz rather than 60 Hz.
+    let dump = "  DisplayDeviceInfo{\"内置屏幕\": uniqueId=\"local:1\", 1080 x 2340, modeId 9, renderFrameRate 80.0, supportedModes [{id=8, parentModeId=-1, sfModeId=7, width=1080, height=2340, fps=120.00001}, {id=9, parentModeId=-1, sfModeId=8, width=1080, height=2340, fps=80.0}, {id=10, parentModeId=-1, sfModeId=9, width=1080, height=2340, fps=60.000004}]}\n\
+      mActiveModeId=9\n\
+      DisplayMode{id=8, width=1080, height=2340, peakRefreshRate=80.0, vsyncRate=80.0, group=7}\n\
+      DisplayMode{id=9, width=1080, height=2340, peakRefreshRate=60.000004, vsyncRate=60.000004, group=7}\n\
+      mActiveSfDisplayMode=DisplayMode{id=8, width=1080, height=2340, peakRefreshRate=80.0, vsyncRate=80.0, group=7}";
+    let parsed = refresh::parse(dump);
+    assert_eq!(parsed.current_hz, Some(80.0));
+
+    // Even without `mActiveSfDisplayMode`, `supportedModes` resolves 1-based `mActiveModeId=9` to 80 Hz.
+    let without_sf_active = dump
+        .lines()
+        .filter(|line| !line.contains("mActiveSfDisplayMode"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(refresh::parse(&without_sf_active).current_hz, Some(80.0));
+}

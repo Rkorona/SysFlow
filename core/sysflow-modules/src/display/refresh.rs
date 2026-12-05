@@ -26,7 +26,7 @@ use sysflow_core::sysfs::Sysfs;
 
 use super::{binary, CommandRunner, DUMPSYS_BINARIES};
 
-pub const CACHE_TTL_SECS: u64 = 30;
+pub const CACHE_TTL_SECS: u64 = 4;
 const DUMPSYS_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// What the display dump told us. Missing fields stay None.
@@ -92,19 +92,31 @@ impl Refresh {
 pub fn parse(text: &str) -> Refresh {
     let mut out = Refresh::default();
     let mut modes: Vec<(i64, f64)> = Vec::new();
+    let mut supported_modes: Vec<(i64, f64)> = Vec::new();
+    let mut active_sf_hz: Option<f64> = None;
     let mut render_rate: Option<f64> = None;
 
     for line in text.lines() {
         if let Some(rest) = after(line, "mActiveModeId=") {
             out.active_mode_id = int_prefix(rest);
         }
-        if let Some(rest) = after(line, "DisplayMode{") {
+        if let Some(rest) = after(line, "mActiveSfDisplayMode=DisplayMode{") {
+            active_sf_hz = after(rest, "peakRefreshRate=")
+                .and_then(float_prefix)
+                .or_else(|| after(rest, "vsyncRate=").and_then(float_prefix));
+        } else if let Some(rest) = after(line, "DisplayMode{") {
             let id = after(rest, "id=").and_then(int_prefix);
             let hz = after(rest, "peakRefreshRate=")
                 .and_then(float_prefix)
                 .or_else(|| after(rest, "vsyncRate=").and_then(float_prefix));
             if let (Some(id), Some(hz)) = (id, hz) {
                 modes.push((id, hz));
+            }
+        }
+        if let Some(rest) = after(line, "supportedModes [") {
+            let parsed = parse_supported_modes(rest);
+            if !parsed.is_empty() && supported_modes.is_empty() {
+                supported_modes = parsed;
             }
         }
         if let Some(rest) = after(line, "supportedRefreshRates") {
@@ -117,7 +129,9 @@ pub fn parse(text: &str) -> Refresh {
             out.framework_brightness = float_prefix(rest);
         }
         if let Some(rest) = after(line, "renderFrameRate ") {
-            render_rate = float_prefix(rest);
+            if render_rate.is_none() {
+                render_rate = float_prefix(rest);
+            }
         }
         if line.contains("DisplayDeviceInfo{") {
             if let Some((width, height)) = resolution(line) {
@@ -130,13 +144,26 @@ pub fn parse(text: &str) -> Refresh {
         }
     }
 
-    out.current_hz = out
-        .active_mode_id
-        .and_then(|active| {
-            modes
-                .iter()
-                .find(|(id, _)| *id == active)
-                .map(|(_, hz)| *hz)
+    // `mActiveSfDisplayMode` is SurfaceFlinger's authoritative active mode, and `supportedModes`
+    // uses the same 1-based id space as `mActiveModeId`. `mSfDisplayModes` (`DisplayMode{id=...}`)
+    // is 0-based (`sfModeId`), so matching `mActiveModeId` against it directly is off by one when
+    // `supportedModes` is present.
+    out.current_hz = active_sf_hz
+        .or_else(|| {
+            out.active_mode_id.and_then(|active| {
+                supported_modes
+                    .iter()
+                    .find(|(id, _)| *id == active)
+                    .map(|(_, hz)| *hz)
+            })
+        })
+        .or_else(|| {
+            out.active_mode_id.and_then(|active| {
+                modes
+                    .iter()
+                    .find(|(id, _)| *id == active)
+                    .map(|(_, hz)| *hz)
+            })
         })
         // A dump without a usable mActiveModeId still knows the modes; the first one is the base mode.
         .or_else(|| modes.first().map(|(_, hz)| *hz))
@@ -206,6 +233,22 @@ fn float_prefix(text: &str) -> Option<f64> {
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(text.len());
     text[..end].trim_end_matches('.').parse().ok()
+}
+
+fn parse_supported_modes(rest: &str) -> Vec<(i64, f64)> {
+    let Some(end) = rest.find("}]") else {
+        return Vec::new();
+    };
+    let slice = &rest[..=end];
+    let mut out = Vec::new();
+    for entry in slice.split("},") {
+        let id = after(entry, "id=").and_then(int_prefix);
+        let fps = after(entry, "fps=").and_then(float_prefix);
+        if let (Some(id), Some(fps)) = (id, fps) {
+            out.push((id, fps));
+        }
+    }
+    out
 }
 
 /// A bracketed rate list such as [120.00001, 80.0, ...] becomes [120, 80, ...].
