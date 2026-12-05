@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -90,6 +91,7 @@ internal fun ProcessListContent(
     onToggleSelected: (Int) -> Unit,
     onOpen: (Int) -> Unit,
     onStopAll: (() -> Unit)? = null,
+    onOpenAutoKillSettings: (() -> Unit)? = null,
 ) {
     val foregroundPackage = list.foreground.packageName
     val packages = remember(list.entries, foregroundPackage) {
@@ -165,8 +167,15 @@ internal fun ProcessListContent(
             item(key = "stop-all") {
                 StopAllTile(
                     count = list.stoppable,
-                    enabled = state.actionRunning == null && list.stoppable > 0,
+                    autoKill = state.autoKill,
+                    enabled = state.actionRunning == null &&
+                        if (state.autoKill.selectionMode == AutoKillPolicy.MODE_INCLUDE) {
+                            state.autoKill.filterPackages.isNotEmpty()
+                        } else {
+                            list.stoppable > 0
+                        },
                     onClick = onStopAll,
+                    onSettings = onOpenAutoKillSettings,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
@@ -553,11 +562,35 @@ private fun ExperimentalTile(
 @Composable
 private fun StopAllTile(
     count: Int,
+    autoKill: AutoKillConfig,
     enabled: Boolean,
     onClick: () -> Unit,
+    onSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val levelLabel = when (autoKill.killLevel) {
+        AutoKillPolicy.LEVEL_SOFT -> "轻度"
+        AutoKillPolicy.LEVEL_KILLER -> "强力"
+        else -> "深度"
+    }
+    val modeLabel = if (autoKill.selectionMode == AutoKillPolicy.MODE_INCLUDE) {
+        "仅清理 ${autoKill.filterPackages.size} 个"
+    } else if (autoKill.filterPackages.isNotEmpty()) {
+        "排除 ${autoKill.filterPackages.size} 个"
+    } else {
+        "排除模式"
+    }
+    val screenOffLabel = if (autoKill.screenOffEnabled) {
+        if (autoKill.screenOffDelayMinutes == 0) "息屏即清" else "息屏${autoKill.screenOffDelayMinutes}分"
+    } else {
+        "息屏关闭"
+    }
+    val targetText = if (autoKill.selectionMode == AutoKillPolicy.MODE_INCLUDE) {
+        "按白名单清理"
+    } else {
+        "可停 $count 个应用"
+    }
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -567,9 +600,9 @@ private fun StopAllTile(
         contentColor = scheme.onSurface,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -588,15 +621,27 @@ private fun StopAllTile(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("全部停止", style = MaterialTheme.typography.titleMediumEmphasized)
                 Text(
-                    "一次性强停 $count 个未受保护的应用",
+                    "$targetText · $levelLabel · $modeLabel · $screenOffLabel",
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onSettings != null) {
+                IconButton(onClick = onSettings) {
+                    Icon(
+                        Icons.Rounded.Settings,
+                        contentDescription = "清理策略",
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
             }
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 6.dp),
             )
         }
     }

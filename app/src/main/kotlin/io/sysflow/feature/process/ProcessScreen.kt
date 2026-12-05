@@ -2,20 +2,32 @@
 
 package io.sysflow.feature.process
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Bedtime
@@ -31,12 +43,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
@@ -50,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -80,6 +95,7 @@ fun ProcessScreen(viewModel: ProcessViewModel = koinViewModel()) {
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var confirm by remember { mutableStateOf<ProcessConfirm?>(null) }
     var showTuning by remember { mutableStateOf(false) }
+    var showAutoKillSettings by remember { mutableStateOf(false) }
 
     val sheetOpen = state.detailLoading || state.detail != null
     BackHandler(enabled = state.selectionMode && !sheetOpen) { viewModel.clearSelection() }
@@ -158,12 +174,15 @@ fun ProcessScreen(viewModel: ProcessViewModel = koinViewModel()) {
                     onStopAll = if ("stop_all" in state.features) {
                         {
                             if (state.actionRunning == null) {
-                                confirm = stopAllConfirm(list.stoppable) { viewModel.stopAll() }
+                                confirm = stopAllConfirm(list.stoppable, state.autoKill) {
+                                    viewModel.stopAll()
+                                }
                             }
                         }
                     } else {
                         null
                     },
+                    onOpenAutoKillSettings = { showAutoKillSettings = true },
                 )
             }
             if (state.selectionMode && list != null) {
@@ -271,6 +290,191 @@ fun ProcessScreen(viewModel: ProcessViewModel = koinViewModel()) {
             onDismiss = { showTuning = false },
         )
     }
+    if (showAutoKillSettings) {
+        val candidatePackages = remember(list?.entries, state.autoKill.filterPackages) {
+            val running = list?.entries
+                ?.filter { !it.protected && it.packageName != null }
+                ?.mapNotNull { it.packageName }
+                .orEmpty()
+            (running + state.autoKill.filterPackages).distinct().sorted()
+        }
+        AutoKillSettingsDialog(
+            config = state.autoKill,
+            candidatePackages = candidatePackages,
+            onKillLevel = viewModel::setKillLevel,
+            onSelectionMode = viewModel::setAutoKillSelectionMode,
+            onTogglePackage = viewModel::toggleAutoKillPackage,
+            onIncludeForeground = viewModel::setAutoKillIncludeForeground,
+            onScreenOffEnabled = viewModel::setScreenOffAutoKill,
+            onScreenOffDelay = viewModel::setScreenOffDelayMinutes,
+            onDismiss = { showAutoKillSettings = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AutoKillSettingsDialog(
+    config: AutoKillConfig,
+    candidatePackages: List<String>,
+    onKillLevel: (String) -> Unit,
+    onSelectionMode: (String) -> Unit,
+    onTogglePackage: (String) -> Unit,
+    onIncludeForeground: (Boolean) -> Unit,
+    onScreenOffEnabled: (Boolean) -> Unit,
+    onScreenOffDelay: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onScreenOffEnabled(true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 16.dp),
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = scheme.surfaceContainerHigh,
+        title = { Text("后台清理策略", style = MaterialTheme.typography.headlineSmallEmphasized) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("终止力度", style = MaterialTheme.typography.titleSmallEmphasized)
+                    ConnectedChoiceRow(
+                        options = listOf(
+                            AutoKillPolicy.LEVEL_SOFT,
+                            AutoKillPolicy.LEVEL_DEEP,
+                            AutoKillPolicy.LEVEL_KILLER,
+                        ),
+                        selected = config.killLevel,
+                        label = {
+                            when (it) {
+                                AutoKillPolicy.LEVEL_SOFT -> "轻度"
+                                AutoKillPolicy.LEVEL_KILLER -> "强力"
+                                else -> "深度"
+                            }
+                        },
+                        onSelect = onKillLevel,
+                        compact = true,
+                    )
+                    Text(
+                        when (config.killLevel) {
+                            AutoKillPolicy.LEVEL_SOFT -> "轻度：am kill + set-inactive，温和释放后台并降低唤醒。"
+                            AutoKillPolicy.LEVEL_KILLER -> "强力：force-stop 后瞬时挂起再解挂，压制顽固自启。"
+                            else -> "深度：标准 am force-stop 强行停止。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("目标模式", style = MaterialTheme.typography.titleSmallEmphasized)
+                    ConnectedChoiceRow(
+                        options = listOf(AutoKillPolicy.MODE_EXCLUDE, AutoKillPolicy.MODE_INCLUDE),
+                        selected = config.selectionMode,
+                        label = {
+                            if (it == AutoKillPolicy.MODE_INCLUDE) "仅清理名单" else "排除名单"
+                        },
+                        onSelect = onSelectionMode,
+                        compact = true,
+                    )
+                    if (candidatePackages.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            candidatePackages.take(24).forEach { pkg ->
+                                val selected = pkg in config.filterPackages
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onTogglePackage(pkg) },
+                                    label = { Text(pkg.substringAfterLast('.')) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("包含当前前台应用", style = MaterialTheme.typography.titleSmallEmphasized)
+                        Text(
+                            "关闭时自动保留正在使用的前台应用",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = config.includeForeground,
+                        onCheckedChange = onIncludeForeground,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("息屏延迟自动清理", style = MaterialTheme.typography.titleSmallEmphasized)
+                        Text(
+                            "息屏后按设定延迟自动执行清理，亮屏立即取消",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = config.screenOffEnabled,
+                        onCheckedChange = { want ->
+                            if (want && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onScreenOffEnabled(want)
+                            }
+                        },
+                    )
+                }
+
+                if (config.screenOffEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("息屏延迟时间", style = MaterialTheme.typography.titleSmallEmphasized)
+                        ConnectedChoiceRow(
+                            options = listOf(0, 1, 3, 5, 10),
+                            selected = config.screenOffDelayMinutes,
+                            label = { if (it == 0) "立即" else "${it}分" },
+                            onSelect = onScreenOffDelay,
+                            compact = true,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text("完成") }
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -387,15 +591,32 @@ private fun ConfirmDialog(request: ProcessConfirm, onDismiss: () -> Unit) {
 }
 
 /** Stop-all reads its budget from the module's `stoppable` count, not from the filtered view. */
-private fun stopAllConfirm(count: Int, onConfirm: () -> Unit) = ProcessConfirm(
-    title = "全部停止",
-    text = "将一次性强制停止 $count 个未受保护的应用。" +
-        "受保护进程和当前前台应用会被保留，后台同步、下载、播放都会中断。",
-    confirmLabel = "全部停止",
-    icon = Icons.Rounded.DeleteForever,
-    danger = true,
-    onConfirm = onConfirm,
-)
+private fun stopAllConfirm(
+    count: Int,
+    autoKill: AutoKillConfig,
+    onConfirm: () -> Unit,
+): ProcessConfirm {
+    val levelDesc = when (autoKill.killLevel) {
+        AutoKillPolicy.LEVEL_SOFT -> "轻度清理（am kill + set-inactive）"
+        AutoKillPolicy.LEVEL_KILLER -> "强力清理（force-stop + suspend）"
+        else -> "深度强停（force-stop）"
+    }
+    val scopeDesc = if (autoKill.selectionMode == AutoKillPolicy.MODE_INCLUDE) {
+        "仅清理名单中的 ${autoKill.filterPackages.size} 个应用"
+    } else {
+        "停止 $count 个未受保护的应用"
+    }
+    val fgDesc = if (autoKill.includeForeground) "（包含前台应用）" else "（保留前台应用）"
+    return ProcessConfirm(
+        title = "全部停止",
+        text = "将以 $levelDesc $scopeDesc$fgDesc。" +
+            "系统核心与用户受保护进程会被安全拦截。",
+        confirmLabel = "全部停止",
+        icon = Icons.Rounded.DeleteForever,
+        danger = true,
+        onConfirm = onConfirm,
+    )
+}
 
 private data class ProcessConfirm(
     val title: String,

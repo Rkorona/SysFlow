@@ -1,5 +1,6 @@
 package io.sysflow.feature.process
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.sysflow.core.root.SysFlowClient
@@ -21,6 +22,8 @@ import java.util.Locale
 class ProcessViewModel(
     private val client: SysFlowClient,
     private val tuningStore: ProcessTuningStore,
+    private val autoKillStore: AutoKillStore,
+    private val appContext: Context,
 ) : ViewModel() {
 
     data class UiState(
@@ -48,6 +51,7 @@ class ProcessViewModel(
         val experimental: Boolean = false,
         val selectionMode: Boolean = false,
         val selectedPids: Set<Int> = emptySet(),
+        val autoKill: AutoKillConfig = AutoKillConfig(),
     ) {
         val hasExperimental: Boolean
             get() = "oom_score_adj" in features || "sched" in features ||
@@ -60,7 +64,14 @@ class ProcessViewModel(
 
     init {
         val saved = tuningStore.load()
-        _state.update { it.copy(pollMs = saved.pollMs, sampleMs = saved.sampleMs) }
+        val savedAutoKill = autoKillStore.load()
+        _state.update {
+            it.copy(
+                pollMs = saved.pollMs,
+                sampleMs = saved.sampleMs,
+                autoKill = savedAutoKill,
+            )
+        }
         refresh()
         loadFeatures()
     }
@@ -140,10 +151,18 @@ class ProcessViewModel(
         _state.update { it.copy(experimental = !it.experimental) }
     }
 
-    /** One-shot stop-all: the module refuses protected processes and keeps the foreground app. */
+    /** One-shot stop-all using the saved [AutoKillConfig] (level, mode, filter list, foreground). */
     fun stopAll() {
+        val config = _state.value.autoKill
         runAction("全部停止") {
-            val result = parseProcessStopAll(client.processStopAll())
+            val result = parseProcessStopAll(
+                client.processStopAll(
+                    includeForeground = config.includeForeground,
+                    level = config.killLevel,
+                    mode = config.selectionMode,
+                    packages = config.filterPackages,
+                ),
+            )
             buildList {
                 add("已停止 ${result.stopped.size} 个应用（共 ${result.packages} 个可停）")
                 if (result.skippedProtected > 0) add("跳过 ${result.skippedProtected} 个受保护进程")
@@ -151,6 +170,48 @@ class ProcessViewModel(
                 if (result.failed.isNotEmpty()) add("${result.failed.size} 个失败")
                 if (!result.verified) add("部分进程仍存活")
             }.joinToString("，")
+        }
+    }
+
+    fun setKillLevel(level: String) {
+        updateAutoKill { it.copy(killLevel = AutoKillPolicy.normalizeLevel(level)) }
+    }
+
+    fun setAutoKillSelectionMode(mode: String) {
+        updateAutoKill { it.copy(selectionMode = AutoKillPolicy.normalizeMode(mode)) }
+    }
+
+    fun setScreenOffAutoKill(enabled: Boolean) {
+        updateAutoKill(syncService = true) { it.copy(screenOffEnabled = enabled) }
+    }
+
+    fun setScreenOffDelayMinutes(minutes: Int) {
+        updateAutoKill(syncService = true) {
+            it.copy(screenOffDelayMinutes = AutoKillPolicy.clampDelayMinutes(minutes))
+        }
+    }
+
+    fun setAutoKillIncludeForeground(include: Boolean) {
+        updateAutoKill { it.copy(includeForeground = include) }
+    }
+
+    fun toggleAutoKillPackage(pkg: String) {
+        updateAutoKill { cfg ->
+            val next = cfg.filterPackages.toMutableSet()
+            if (!next.add(pkg)) next.remove(pkg)
+            cfg.copy(filterPackages = next)
+        }
+    }
+
+    private fun updateAutoKill(
+        syncService: Boolean = false,
+        transform: (AutoKillConfig) -> AutoKillConfig,
+    ) {
+        val next = transform(_state.value.autoKill)
+        _state.update { it.copy(autoKill = next) }
+        autoKillStore.save(next)
+        if (syncService) {
+            AutoKillService.sync(appContext)
         }
     }
 
