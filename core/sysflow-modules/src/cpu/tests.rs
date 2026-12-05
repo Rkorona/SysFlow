@@ -1099,3 +1099,29 @@ fn a_kernel_min_freq_floor_is_not_reported_as_drift() {
         "an exceeded ceiling must stay drift: {drift:?}"
     );
 }
+
+#[test]
+fn thermal_kernel_cap_below_static_max_is_not_drift_even_without_adaptive() {
+    let t = Tree::new();
+    let m = t.stateful();
+    t.put(
+        "sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq",
+        "1800000",
+    );
+    let settings = req(json!({"cpu.max_freq": {"4": 2400000}}));
+    assert!(
+        m.drift(&settings).unwrap().is_empty(),
+        "kernel/thermal cap below static max must not trigger endless drift repair"
+    );
+
+    t.put(
+        "sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq",
+        "2400000",
+    );
+    let tighter = req(json!({"cpu.max_freq": {"4": 1800000}}));
+    assert_eq!(
+        m.drift(&tighter).unwrap(),
+        vec!["cpu.max_freq".to_string()],
+        "a live frequency above static max must still be repaired"
+    );
+}

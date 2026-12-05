@@ -1590,13 +1590,14 @@ impl Module for CpuModule {
             {
                 continue;
             }
-            // `max_freq` and `min_freq` need opposite comparisons. A live *upper* cap below the
-            // requested one is fine (thermal, adaptive); a live *lower* bound above the requested
-            // one is equally fine, because the kernel's own floor cannot be written past. Using the
-            // upper-bound test for both made a kernel-enforced min_freq floor retry forever.
-            let ok = if dynamic && k == ITEM_MAX {
+            // `max_freq` and `min_freq` are directional bounds regardless of whether adaptive or
+            // screen-off is active. A live *upper* cap below the requested one is fine (thermal HAL,
+            // adaptive); a live *lower* bound above the requested one is equally fine, because the
+            // kernel's own floor cannot be written past. Using exact equality when adaptive was off
+            // caused thermal-capped clusters to fail drift repair on every daemon tick.
+            let ok = if k == ITEM_MAX {
                 upper_bound_ok(want, current.get(k))
-            } else if dynamic && k == ITEM_MIN {
+            } else if k == ITEM_MIN {
                 lower_bound_ok(want, current.get(k))
             } else if dynamic && k == gpu::ITEM_GPU_MAX {
                 match (want.as_i64(), current.get(k).and_then(Value::as_i64)) {
