@@ -198,6 +198,7 @@ fun AppListScreen(
                     pkg = pkg,
                     label = identity?.label ?: pkg.packageName,
                     icon = identity?.icon,
+                    uad = state.uadEntries[pkg.packageName],
                     shape = segmentedShape(index, filtered.size),
                     onClick = { onOpenDetail(pkg.packageName) },
                 )
@@ -342,6 +343,7 @@ private fun AppSegmentRow(
     pkg: AppSummary,
     label: String,
     icon: androidx.compose.ui.graphics.ImageBitmap?,
+    uad: UadEntry?,
     shape: Shape,
     onClick: () -> Unit,
 ) {
@@ -371,6 +373,9 @@ private fun AppSegmentRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (uad != null) {
+            StatusPill(text = uad.removal.label, tone = uad.removal.tone)
         }
         if (pkg.disabled) {
             StatusPill(text = "已冻结", tone = StatusTone.Warning)

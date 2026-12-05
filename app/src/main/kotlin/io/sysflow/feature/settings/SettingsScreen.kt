@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
@@ -75,6 +76,7 @@ import org.koin.androidx.compose.koinViewModel
 fun SettingsScreen(
     onOpenAdaptive: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenTweaks: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = koinViewModel(),
 ) {
@@ -257,10 +259,19 @@ fun SettingsScreen(
                 )
             }
 
-            item { SectionTitle("维护") }
+            item { SectionTitle("系统框架与维护") }
             item {
                 ConnectedList(
                     listOf(
+                        { shape ->
+                            NavigationRow(
+                                shape = shape,
+                                icon = Icons.Rounded.AutoFixHigh,
+                                title = "系统框架调优",
+                                description = "Phantom 进程限制、窗口模糊、应用缓存冻结、激进 Doze、动画缩放与 ART 编译",
+                                onClick = onOpenTweaks,
+                            )
+                        },
                         { shape ->
                             NavigationRow(
                                 shape = shape,

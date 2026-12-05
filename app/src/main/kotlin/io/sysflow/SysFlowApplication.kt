@@ -18,7 +18,11 @@ import io.sysflow.feature.process.AutoKillStore
 import io.sysflow.feature.process.ProcessTuningStore
 import io.sysflow.feature.process.ProcessViewModel
 import io.sysflow.feature.display.DisplayViewModel
+import io.sysflow.feature.app.AppOpsEngine
 import io.sysflow.feature.app.AppViewModel as AppManagerViewModel
+import io.sysflow.feature.app.UadDatabase
+import io.sysflow.feature.tweaks.SystemTweaksEngine
+import io.sysflow.feature.tweaks.SystemTweaksViewModel
 import io.sysflow.feature.network.NetworkViewModel
 import io.sysflow.feature.storage.StorageViewModel
 import io.sysflow.feature.wakelock.WakelockViewModel
@@ -44,6 +48,9 @@ internal val appModule = module {
     single { EventRepository(get(), get()) }
     single { ProcessTuningStore(androidContext()) }
     single { AutoKillStore(androidContext()) }
+    single { UadDatabase(androidContext()) }
+    single { AppOpsEngine(get()) }
+    single { SystemTweaksEngine(get()) }
     viewModel { AppViewModel(get(), get()) }
     viewModel { CpuViewModel(get()) }
     viewModel { CpusetViewModel(get()) }
@@ -53,11 +60,12 @@ internal val appModule = module {
     viewModel { DiagnosticsViewModel(get()) }
     viewModel { WakelockViewModel(get()) }
     viewModel { MemViewModel(get()) }
-    viewModel { ProcessViewModel(get(), get()) }
+    viewModel { ProcessViewModel(get(), get(), get(), androidContext()) }
     viewModel { StorageViewModel(get()) }
     viewModel { DisplayViewModel(get()) }
     viewModel { NetworkViewModel(get()) }
-    viewModel { AppManagerViewModel(get()) }
+    viewModel { AppManagerViewModel(get(), get(), get()) }
+    viewModel { SystemTweaksViewModel(get()) }
 }
 
 class SysFlowApplication : Application() {

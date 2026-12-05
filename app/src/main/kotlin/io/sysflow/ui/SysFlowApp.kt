@@ -65,6 +65,8 @@ import io.sysflow.feature.process.ProcessScreen
 import io.sysflow.feature.display.DisplayScreen
 import io.sysflow.feature.app.AppDetailScreen
 import io.sysflow.feature.app.AppListScreen
+import io.sysflow.feature.home.HealthTarget
+import io.sysflow.feature.tweaks.SystemTweaksScreen
 import io.sysflow.feature.network.FirewallScreen
 import io.sysflow.feature.network.NetworkConnectionsScreen
 import io.sysflow.feature.network.NetworkScreen
@@ -97,6 +99,7 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
     var networkFirewallOpen by rememberSaveable { mutableStateOf(false) }
     var appDetail by rememberSaveable { mutableStateOf(false) }
     var appSelectedPkg by rememberSaveable { mutableStateOf<String?>(null) }
+    var tweaksDetail by rememberSaveable { mutableStateOf(false) }
     var batteryOpenedFromOverview by rememberSaveable { mutableStateOf(false) }
     var adaptiveDetail by rememberSaveable { mutableStateOf(false) }
     var cpusetDetail by rememberSaveable { mutableStateOf(false) }
@@ -136,6 +139,7 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
         networkFirewallOpen = networkFirewallOpen,
         appDetail = appDetail,
         appSelectedPkg = appSelectedPkg,
+        tweaksDetail = tweaksDetail,
         eventHistoryOpen = eventHistoryOpen,
         moduleActivityOpen = moduleActivityOpen,
         adaptiveDetail = adaptiveDetail,
@@ -251,6 +255,7 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
             route.destination == Destination.Modules -> current = Destination.Overview
             route.destination == Destination.Settings && route.diagnosticsDetail -> diagnosticsDetail = false
             route.destination == Destination.Settings && route.adaptiveDetail -> adaptiveDetail = false
+            route.destination == Destination.Settings && route.tweaksDetail -> tweaksDetail = false
             route.destination == Destination.Settings -> current = Destination.Overview
             else -> {
                 diagnosticsDetail = false
@@ -353,6 +358,37 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
                             storageDetail = true
                             storageOpenedFromOverview = true
                             current = Destination.Modules
+                        },
+                        onNavigateHealthTarget = { target ->
+                            cpuDetail = false
+                            batteryDetail = false
+                            wakelockDetail = false
+                            memDetail = false
+                            processDetail = false
+                            storageDetail = false
+                            displayDetail = false
+                            networkDetail = false
+                            appDetail = false
+                            tweaksDetail = false
+                            when (target) {
+                                HealthTarget.Tweaks -> {
+                                    tweaksDetail = true
+                                    current = Destination.Settings
+                                }
+                                HealthTarget.Network -> {
+                                    networkDetail = true
+                                    current = Destination.Modules
+                                }
+                                HealthTarget.Storage -> {
+                                    storageDetail = true
+                                    storageOpenedFromOverview = true
+                                    current = Destination.Modules
+                                }
+                                HealthTarget.Wakelock -> {
+                                    wakelockDetail = true
+                                    current = Destination.Modules
+                                }
+                            }
                         },
                     )
                 }
@@ -513,9 +549,11 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
             }
             route.destination == Destination.Settings && route.diagnosticsDetail -> DiagnosticsScreen()
             route.destination == Destination.Settings && route.adaptiveDetail -> AdaptiveScreen()
+            route.destination == Destination.Settings && route.tweaksDetail -> SystemTweaksScreen()
             route.destination == Destination.Settings -> SettingsScreen(
                 onOpenAdaptive = { adaptiveDetail = true },
                 onOpenDiagnostics = { diagnosticsDetail = true },
+                onOpenTweaks = { tweaksDetail = true },
             )
         }
     }
@@ -645,6 +683,7 @@ private data class ScreenRoute(
     val networkFirewallOpen: Boolean = false,
     val appDetail: Boolean = false,
     val appSelectedPkg: String? = null,
+    val tweaksDetail: Boolean = false,
     val eventHistoryOpen: Boolean = false,
     val moduleActivityOpen: Boolean = false,
     val adaptiveDetail: Boolean = false,
@@ -669,7 +708,7 @@ private data class ScreenRoute(
             eventHistoryOpen || moduleActivityOpen || batteryDetail || wakelockDetail || memDetail || processDetail || storageDetail || displayDetail || networkDetail || appDetail -> 2
             cpuDetail && (adaptiveDetail || screenOffDetail || cpusetDetail) -> 3
             cpuDetail -> 2
-            destination == Destination.Settings && (diagnosticsDetail || adaptiveDetail) -> 2
+            destination == Destination.Settings && (diagnosticsDetail || adaptiveDetail || tweaksDetail) -> 2
             else -> 0
         }
 }
@@ -695,6 +734,7 @@ private fun routeTitle(route: ScreenRoute): String? = when {
     route.destination == Destination.Modules && route.networkDetail -> "网络管理"
     route.destination == Destination.Settings && route.diagnosticsDetail -> "诊断与日志"
     route.destination == Destination.Settings && route.adaptiveDetail -> "自适应性能管理"
+    route.destination == Destination.Settings && route.tweaksDetail -> "系统框架调优"
     else -> null
 }
 

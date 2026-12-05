@@ -182,6 +182,12 @@ fun AppDetailScreen(
         }
 
         if (detail != null) {
+            state.detailUad?.let { uad ->
+                item {
+                    UadSection(uad)
+                }
+            }
+
             item {
                 ActionsSection(
                     detail = detail,
@@ -205,6 +211,17 @@ fun AppDetailScreen(
                 )
             }
 
+            item {
+                AppOpsSection(
+                    ops = state.appOps,
+                    loading = state.appOpsLoading,
+                    busy = state.busy,
+                    onToggleOp = { opCode, allow ->
+                        viewModel.setAppOp(packageName, opCode, allow, detail.user)
+                    },
+                )
+            }
+
             item { MetadataSection(detail) }
 
             item {
@@ -214,6 +231,104 @@ fun AppDetailScreen(
                     onClearData = { dangerDialog = DangerAction.ClearData },
                     onUninstall = { dangerDialog = DangerAction.Uninstall },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UadSection(uad: UadEntry) {
+    val scheme = MaterialTheme.colorScheme
+    ExpressiveCard(
+        containerColor = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurface,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("UAD 安全评估", style = MaterialTheme.typography.titleMediumEmphasized)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusPill(text = uad.list, tone = StatusTone.Info)
+                StatusPill(text = uad.removal.label, tone = uad.removal.tone)
+            }
+        }
+        if (uad.description.isNotBlank()) {
+            Text(
+                text = uad.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppOpsSection(
+    ops: List<AppOpStatus>,
+    loading: Boolean,
+    busy: Boolean,
+    onToggleOp: (String, Boolean) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle("02 · 后台与隐私限制 (AppOps)")
+        if (loading && ops.isEmpty()) {
+            ExpressiveCard {
+                Text(
+                    "正在读取 AppOps 权限状态…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        } else if (ops.isEmpty()) {
+            ExpressiveCard {
+                Text(
+                    "当前设备或包暂未暴露可调控的 AppOps 项。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ops.forEachIndexed { index, status ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(segmentedShape(index, ops.size))
+                            .background(scheme.surfaceContainerHigh)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    status.spec.label,
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                )
+                                StatusPill(
+                                    text = status.spec.category.title,
+                                    tone = StatusTone.Info,
+                                )
+                            }
+                            Text(
+                                status.spec.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = status.isAllowed,
+                            enabled = !busy,
+                            onCheckedChange = { allow -> onToggleOp(status.spec.opCode, allow) },
+                        )
+                    }
+                }
             }
         }
     }

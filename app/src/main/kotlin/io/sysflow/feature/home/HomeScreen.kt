@@ -39,8 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +73,9 @@ import io.sysflow.core.ui.theme.sysFlowColors
 import io.sysflow.feature.mem.parseMemSnapshot
 import io.sysflow.feature.storage.formatStorageKb
 import io.sysflow.feature.storage.parseStorageSnapshot
+import io.sysflow.feature.tweaks.SystemTweaksEngine
+import io.sysflow.feature.tweaks.SystemTweaksState
+import org.koin.compose.koinInject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,8 +96,17 @@ fun HomeScreen(
     onOpenBattery: () -> Unit,
     onOpenMem: () -> Unit,
     onOpenStorage: () -> Unit,
+    onNavigateHealthTarget: (HealthTarget) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val tweaksEngine: SystemTweaksEngine = koinInject()
+    var tweaksState by remember { mutableStateOf<SystemTweaksState?>(null) }
+    LaunchedEffect(Unit) {
+        tweaksState = runCatching { tweaksEngine.readState() }.getOrNull()
+    }
+    val healthReport = remember(snapshot, caps, tweaksState) {
+        SystemHealthEngine.evaluate(snapshot, caps, tweaksState)
+    }
     val cpu = remember(snapshot.modules) { CpuSnapshot.from(snapshot.modules["cpu"]) }
     val cpuConnected = caps.modules["cpu"]?.supported == true && cpu != null
     // The overview is refreshed by AppViewModel every ~2s; keep the previous sample here so the
@@ -254,6 +269,20 @@ fun HomeScreen(
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionHeading(
+                    index = "02",
+                    title = "系统体检",
+                    trailing = "${healthReport.score} 分 · ${healthReport.grade}",
+                )
+                SystemHealthCard(
+                    report = healthReport,
+                    onClickRecommendation = onNavigateHealthTarget,
+                )
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeading(index = "03", title = "系统运行状态", trailing = "SYSFLOW CORE")
                 RuntimeStatusCard(
                     rootGranted = true,
@@ -282,6 +311,105 @@ fun HomeScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemHealthCard(
+    report: SystemHealthReport,
+    onClickRecommendation: (HealthTarget) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                            .background(scheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = scheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column {
+                        Text("系统优化评分", style = MaterialTheme.typography.titleMediumEmphasized)
+                        Text(
+                            if (report.recommendations.isEmpty()) "核心调优项均处于推荐状态"
+                            else "点击下方建议可直达对应模块优化",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                StatusPill(
+                    text = "${report.score}/100",
+                    tone = when {
+                        report.score >= 85 -> io.sysflow.core.ui.components.StatusTone.Positive
+                        report.score < 65 -> io.sysflow.core.ui.components.StatusTone.Error
+                        else -> io.sysflow.core.ui.components.StatusTone.Info
+                    },
+                )
+            }
+
+            if (report.recommendations.isNotEmpty()) {
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                report.recommendations.forEach { rec ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable { onClickRecommendation(rec.target) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(rec.title, style = MaterialTheme.typography.titleSmallEmphasized)
+                            Text(
+                                rec.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            "+${rec.pointsGain}分",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.primary,
+                        )
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }
