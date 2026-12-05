@@ -256,3 +256,143 @@ fn app_get_parses_dumpsys_du_and_protection_gates() {
     );
     assert_eq!(protected_info["protection"]["needs_force"], json!(false));
 }
+
+#[test]
+fn actions_disable_enable_verify_and_enforce_protection() {
+    use std::cell::RefCell;
+    use sysflow_core::event::{EventFilter, EventStore};
+
+    let root = temp("actions-disable");
+    let data_dir = root.join("data");
+    let state_dir = data_dir.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    write(&root, "system/bin/cmd", "");
+    write(&root, "system/bin/settings", "");
+    write(
+        &root,
+        "data/system/packages.list",
+        "com.example.app 10123 0 /data/user/0/com.example.app default 0 1 1 none\n\
+         com.sec.android.app.launcher 10050 0 /data/user/0/com.sec.android.app.launcher privapp 0 1 1 none\n",
+    );
+
+    let disabled_set = RefCell::new(Vec::<String>::new());
+    let runner = |_exe: &str, args: &[&str], _timeout: Duration| -> sysflow_core::Result<String> {
+        match args {
+            ["package", "path", "--user", "0", _pkg] => Ok("package:/data/app/base.apk\n".into()),
+            ["package", "list", "packages", "-d", "--user", "0"] => Ok(disabled_set
+                .borrow()
+                .iter()
+                .map(|p| format!("package:{p}"))
+                .collect::<Vec<_>>()
+                .join("\n")),
+            ["package", "disable-user", "--user", "0", pkg] => {
+                disabled_set.borrow_mut().push((*pkg).to_string());
+                Ok("Package new state: disabled-user\n".into())
+            }
+            ["package", "enable", "--user", "0", pkg] => {
+                disabled_set.borrow_mut().retain(|p| p != pkg);
+                Ok("Package new state: enabled\n".into())
+            }
+            ["package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"] => {
+                Ok("priority=0\ncom.sec.android.app.launcher/.Launcher\n".into())
+            }
+            ["get", "secure", "default_input_method"] => Ok("null\n".into()),
+            _ => Err(Error::io(format!("unexpected: {args:?}"))),
+        }
+    };
+
+    let sysfs = Sysfs::new(&root);
+    let events = EventStore::new(&data_dir);
+    let act = actions::ActionCtx {
+        fs: &sysfs,
+        state_dir: Some(&state_dir),
+        events: Some(&events),
+        run: &runner,
+    };
+
+    let res = actions::set_disabled(&act, "com.example.app", 0, true, false).unwrap();
+    assert_eq!(res["before"], json!(false));
+    assert_eq!(res["after"], json!(true));
+    assert_eq!(res["verified"], json!(true));
+
+    let re = actions::set_disabled(&act, "com.example.app", 0, false, false).unwrap();
+    assert_eq!(re["before"], json!(true));
+    assert_eq!(re["after"], json!(false));
+    assert_eq!(re["verified"], json!(true));
+
+    // Launcher refuses without --force, succeeds with --force.
+    let err =
+        actions::set_disabled(&act, "com.sec.android.app.launcher", 0, true, false).unwrap_err();
+    assert_eq!(err.code, sysflow_core::error::ErrorCode::InvalidArg);
+
+    let forced =
+        actions::set_disabled(&act, "com.sec.android.app.launcher", 0, true, true).unwrap();
+    assert_eq!(forced["forced"], json!(true));
+    assert_eq!(forced["verified"], json!(true));
+
+    let list = events
+        .list(EventFilter {
+            module: Some("app"),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!list.is_empty());
+    assert_eq!(list[0].event_type, "app_action");
+}
+
+#[test]
+fn clear_data_and_uninstall_require_yes_and_export_copies_apks() {
+    let root = temp("export-clear");
+    let data_dir = root.join("data");
+    let state_dir = data_dir.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    write(&root, "system/bin/cmd", "");
+    write(&root, "data/app/com.example.app/base.apk", "APKDATA");
+    write(&root, "data/app/com.example.app/split.apk", "SPLIT");
+    write(
+        &root,
+        "data/system/packages.list",
+        "com.example.app 10123 0 /data/user/0/com.example.app default 0 1 1 none\n",
+    );
+
+    let runner = |_exe: &str, args: &[&str], _timeout: Duration| -> sysflow_core::Result<String> {
+        match args {
+            ["package", "path", "--user", "0", "com.example.app"]
+            | ["package", "path", "com.example.app"] => {
+                Ok("package:/data/app/com.example.app/base.apk\n\
+                 package:/data/app/com.example.app/split.apk\n"
+                    .into())
+            }
+            _ => Err(Error::io(format!("unexpected: {args:?}"))),
+        }
+    };
+
+    let sysfs = Sysfs::new(&root);
+    let act = actions::ActionCtx {
+        fs: &sysfs,
+        state_dir: Some(&state_dir),
+        events: None,
+        run: &runner,
+    };
+    let err = actions::clear_data(&act, "com.example.app", 0, false, false).unwrap_err();
+    assert_eq!(err.code, sysflow_core::error::ErrorCode::InvalidArg);
+
+    let dest = root.join("exported");
+    let exported = export::export_apk(&sysfs, &runner, "com.example.app", Some(&dest)).unwrap();
+    assert_eq!(exported["files"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(dest.join("base.apk")).unwrap(),
+        "APKDATA"
+    );
+
+    // apply-list is blocked in safe_mode.
+    let list_file = root.join("frozen.json");
+    std::fs::write(
+        &list_file,
+        r#"{"v":1,"created_ms":1,"packages":["com.example.app"]}"#,
+    )
+    .unwrap();
+    let safe_err = export::apply_list(&act, true, &list_file, 0, true).unwrap_err();
+    assert_eq!(safe_err.code, sysflow_core::error::ErrorCode::SafeMode);
+}

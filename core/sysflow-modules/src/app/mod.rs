@@ -8,7 +8,9 @@
 //! diagnostic so the target ROM's `pm` / `cmd package` / `dumpsys package` / `du` matrix can be
 //! measured on hardware before Step 3+ verbs are wired.
 
+pub mod actions;
 pub mod detail;
+pub mod export;
 pub mod inventory;
 pub mod probe;
 pub mod protection;

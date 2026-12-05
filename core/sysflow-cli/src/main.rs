@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::process::exit;
 
+mod app_actions;
 mod app_get;
 mod app_list;
 mod app_probe;
@@ -375,6 +376,16 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         "protect" if module == "app" => app_protect::run_protect(reg, rest, true),
         "unprotect" if module == "app" => app_protect::run_protect(reg, rest, false),
         "protected" if module == "app" => app_protect::run_list(reg),
+        "disable" if module == "app" => app_actions::set_disabled(reg, rest, true),
+        "enable" if module == "app" => app_actions::set_disabled(reg, rest, false),
+        "hide" if module == "app" => app_actions::set_hidden(reg, rest, true),
+        "unhide" if module == "app" => app_actions::set_hidden(reg, rest, false),
+        "clear-data" if module == "app" => app_actions::clear_data(reg, rest),
+        "uninstall" if module == "app" => app_actions::uninstall(reg, rest),
+        "install-existing" if module == "app" => app_actions::install_existing(reg, rest),
+        "export-apk" if module == "app" => app_actions::export_apk(reg, rest),
+        "export-list" if module == "app" => app_actions::export_list(reg, rest),
+        "apply-list" if module == "app" => app_actions::apply_list(reg, rest),
         "health" if module == "battery" => battery_health::run(reg, rest.contains(&"--refresh")),
         "apps" if module == "battery" => {
             let limit = flag_value(rest, "--limit")

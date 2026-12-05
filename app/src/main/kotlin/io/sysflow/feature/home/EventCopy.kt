@@ -86,6 +86,8 @@ private val eventLabels = mapOf(
     "network_firewall_applied" to "应用防火墙规则已同步",
     "network_firewall_failed" to "应用防火墙同步失败",
     "network_firewall_disabled" to "应用防火墙已关闭",
+    "app_action" to "应用管理操作",
+    "app_list_applied" to "已批量应用冻结清单",
     "settings_applied" to "设置已更新",
     "settings_partially_applied" to "设置部分生效",
     "settings_apply_failed" to "设置写入失败",
