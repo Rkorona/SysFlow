@@ -21,7 +21,7 @@ order and the state.
 | Storage | §3.26 | 🚧 Step 0–5 host-complete | `storage probe` on device + acceptance |
 | Display / refresh rate | §3.27 | ✅ implemented, **device-accepted 2026-12-03** | — |
 | Network | §3.29 | 🚧 P1/P2 (`dns`, `data-saver`, `connections`) + P3 Step 7–9 host-complete | 真机 P3 防火墙验收（§10 #9–17） |
-| App manager | §3.28 | ⬜ design only (`docs/app-manager-module-plan.md`, ~10.5 d) | after network P2 |
+| App manager | §3.28 | 🚧 Step 0–3 (`app probe/list/get/permissions/protect`) host-complete; device `app probe` done 2026-12-05 | Step 4 (`disable/enable/hide/clear-data/uninstall`) |
 | Polish / release | — | ⬜ | Tile/presets, i18n, v1.0.0 |
 
 ## Delivery order (decided 2026-12-03)

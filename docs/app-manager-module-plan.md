@@ -60,16 +60,16 @@
 
 | 能力 | 首选来源 | 回退 | 失败表现 | 观察值 |
 | --- | --- | --- | --- | --- |
-| 包清单 | `cmd package list packages -f -U --user N` | `pm list packages -f -U` | 模块 `unsupported` | 待测 |
-| UID → 包名 | `/data/system/packages.list` | `cmd package list packages -U` | 只显示包名，无 UID 归并 | 已有实现（`batterystats::read_package_uids`） |
-| 已停用包 | `cmd package list packages -d` | 逐个 `dumpsys package`（慢，仅详情页） | 停用标记缺失 | 待测 |
-| 包详情 | `dumpsys package <pkg>` | `cmd package dump <pkg>` | 详情页降级为清单字段 | 待测 |
-| APK 路径 / split | `pm path <pkg>` | `cmd package path <pkg>` | 导出功能关闭 | 待测 |
-| APK 大小 | `stat` 上一步的路径 | 无 | 省略 `apk_kb` | 待测 |
-| 数据大小 | `du -s <dataDir>`（限时） | `dumpsys diskstats`（候选） | 省略 `data_kb` | 待测 |
-| 默认桌面 | `cmd package resolve-activity --brief -c android.intent.category.HOME` | `pm resolve-activity` | 该保护项失效（仅剩固定 denylist） | 待测 |
-| 默认输入法 | `settings get secure default_input_method` | 无 | 该保护项失效 | 待测 |
-| 可停用性 | `dumpsys package` 的 `enabled=`/`stopped=` 与 `flags` | 无 | 不显示「可停用」提示 | 待测 |
+| 包清单 | `cmd package list packages -f -U --user N` | `pm list packages -f -U` | 模块 `unsupported` | **22 ms / 694 包** (`package:<apk>=<pkg> uid:<uid>`) |
+| UID → 包名 | `/data/system/packages.list` | `cmd package list packages -U` | 只显示包名，无 UID 归并 | **696 行 / 10 列**（含第 4 列 `dataDir`、第 8 列 `versionCode`、第 10 列 `installer`） |
+| 已停用包 | `cmd package list packages -d` | 逐个 `dumpsys package`（慢，仅详情页） | 停用标记缺失 | **18 ms**（含用户冻结与系统停用包，`package:<pkg>`） |
+| 包详情 | `dumpsys package <pkg>` | `cmd package dump <pkg>` | 详情页降级为清单字段 | **204 ms**（含 `versionCode`/`minSdk`/`targetSdk`/`versionName`/`pkgFlags`/`User 0:`） |
+| APK 路径 / split | `pm path <pkg>` | `cmd package path <pkg>` | 导出功能关闭 | **24 ms**（`package:<path>`） |
+| APK 大小 | `stat` 上一步的路径 | 无 | 省略 `apk_kb` | 本地 `stat` |
+| 数据大小 | `du -s <dataDir>`（限时） | `dumpsys diskstats`（候选） | 省略 `data_kb` | **18 ms**（`1410\t/data/user_de/0/...`） |
+| 默认桌面 | `cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME` | `pm resolve-activity` | 该保护项失效（仅剩固定 denylist） | 不带 `-a MAIN` 返回 `No activity found`，已补 `-a android.intent.action.MAIN` |
+| 默认输入法 | `settings get secure default_input_method` | 无 | 该保护项失效 | `com.google.android.inputmethod.latin/...` |
+| 可停用性 | `dumpsys package` 的 `enabled=`/`stopped=` 与 `flags` | 无 | 不显示「可停用」提示 | `User 0: ... installed=true hidden=false suspended=false ... stopped=false ... enabled=0` |
 
 > 公式：`dataDir` 来自 `packages.list` 第 4 列（形如 `/data/user/0/com.example`）。**不要**自己拼路径。
 
@@ -91,13 +91,13 @@ head -3 /data/system/packages.list
 
 **必须回答的问题**
 
-- [ ] `pm` 是否存在（新版 Android 可能只有 `cmd package`）
-- [ ] `cmd package list packages -f -U` 的确切输出格式（`package:/path/to.apk=com.x uid:10123`？）
-- [ ] `packages.list` 的列数与第 4 列格式（已有 10 列结论，复验一次）
-- [ ] `dumpsys package` 里 `versionName`/`versionCode`/`targetSdk`/`installerPackageName`/`firstInstallTime` 的行格式
-- [ ] `pm list packages -d` 是否包含「被 SysFlow 停用」与「系统自带停用」两类
-- [ ] `pm hide` 是否仍可用（部分 ROM 已废弃）
-- [ ] `du -s` 单个应用的耗时（决定是否只在详情页提供）
+- [x] `pm` 是否存在（新版 Android 可能只有 `cmd package`）—— `/system/bin/pm` 与 `/system/bin/cmd` 均存在
+- [x] `cmd package list packages -f -U` 的确切输出格式（`package:/path/to.apk=com.x uid:10123`？）—— 确认完全一致（22 ms / 694 包）
+- [x] `packages.list` 的列数与第 4 列格式（已有 10 列结论，复验一次）—— 确认 10 列，第 4 列含 `/data/user/0/...` 与 `/data/user_de/0/...`
+- [x] `dumpsys package` 里 `versionName`/`versionCode`/`targetSdk`/`installerPackageName`/`firstInstallTime` 的行格式 —— 204 ms，全部确认
+- [x] `pm list packages -d` 是否包含「被 SysFlow 停用」与「系统自带停用」两类 —— 18 ms，两类均包含
+- [x] `pm hide` 是否仍可用（部分 ROM 已废弃）—— `supports.hide = true`（`suspend`/`uninstall_user`/`install_existing` 均为 `true`）
+- [x] `du -s` 单个应用的耗时（决定是否只在详情页提供）—— 18 ms
 - [ ] 系统应用的 `pm uninstall --user 0` 是否可用、`install-existing` 能否恢复
 
 ## 4. 协议设计（§3.28）

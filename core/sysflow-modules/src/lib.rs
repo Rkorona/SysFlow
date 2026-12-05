@@ -1,6 +1,7 @@
 //! Concrete feature modules. The mock module is for host-side testing;
 //! the CPU module (phase 1) is the first real one and the battery module the first read-only one.
 
+pub mod app;
 pub mod battery;
 pub mod cpu;
 pub mod display;
@@ -38,6 +39,10 @@ pub fn builtin(ctx: &Ctx) -> Vec<Box<dyn Module>> {
             ctx.data_dir.join("state"),
         )),
         Box::new(process::ProcessModule::new(ctx.sysfs.clone())),
+        Box::new(app::AppModule::with_state_dir(
+            ctx.sysfs.clone(),
+            ctx.data_dir.join("state"),
+        )),
         // Phase 1 (telemetry): read-only items plus the `interfaces` / `probe` verbs. The state dir
         // holds `network.json`, the history baseline and the last seen link.
         Box::new(network::NetworkModule::with_state_dir(

@@ -1,6 +1,10 @@
 use std::io::Write;
 use std::process::exit;
 
+mod app_get;
+mod app_list;
+mod app_probe;
+mod app_protect;
 mod battery_apps;
 mod battery_health;
 mod display_brightness;
@@ -254,6 +258,7 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         // which has no schema items to validate a PID against.
         "list" if module == "process" => process_list::run(reg, rest),
         "get" if module == "process" => process_get::run(reg, rest),
+        "get" if module == "app" => app_get::run_get(reg, rest),
         "stop" if module == "process" => process_actions::stop(reg, rest),
         "stop-all" if module == "process" => process_actions::stop_all(reg, rest),
         "oom" if module == "process" => process_actions::oom(reg, rest),
@@ -363,6 +368,13 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         // Per-app firewall (P3 Step 8): status, unconditional off, and forced resync.
         "firewall" if module == "network" => network_firewall::run(reg, rest),
         "probe" if module == "network" => network_probe::run(reg),
+        // Hidden Step 1 diagnostic for the app manager module (pm/cmd/dumpsys/du matrix).
+        "probe" if module == "app" => app_probe::run(reg),
+        "list" if module == "app" => app_list::run(reg, rest),
+        "permissions" if module == "app" => app_get::run_permissions(reg, rest),
+        "protect" if module == "app" => app_protect::run_protect(reg, rest, true),
+        "unprotect" if module == "app" => app_protect::run_protect(reg, rest, false),
+        "protected" if module == "app" => app_protect::run_list(reg),
         "health" if module == "battery" => battery_health::run(reg, rest.contains(&"--refresh")),
         "apps" if module == "battery" => {
             let limit = flag_value(rest, "--limit")
