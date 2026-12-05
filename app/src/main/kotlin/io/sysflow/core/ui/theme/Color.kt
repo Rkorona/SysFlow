@@ -156,6 +156,7 @@ data class ModuleTones(
         "mem" -> mem
         "storage" -> storage
         "process" -> process
+        "app" -> process
         "wakelock" -> wakelock
         "display" -> display
         "network" -> network

@@ -431,6 +431,88 @@ class SysFlowClient(private val root: RootExecutor) {
         parseEnvelope<JsonObject>(run("network", "firewall", "resync")).jsonObject
     }
 
+    /** Package inventory (`app list`, 60 s cached on module side). */
+    suspend fun appList(
+        filter: String = "all",
+        sort: String = "name",
+        limit: Int = 500,
+        refresh: Boolean = false,
+    ): JsonObject {
+        val args = buildList {
+            add("app")
+            add("list")
+            add("--filter")
+            add(filter)
+            add("--sort")
+            add(sort)
+            add("--limit")
+            add(limit.toString())
+            if (refresh) add("--refresh")
+        }
+        return parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
+    /** Detailed package metadata (`app get <pkg>`). */
+    suspend fun appGet(pkg: String): JsonObject =
+        parseEnvelope<JsonObject>(run("app", "get", pkg)).jsonObject
+
+    suspend fun appDisable(pkg: String, force: Boolean = false): JsonObject = writeMutex.withLock {
+        val args = buildList {
+            add("app"); add("disable"); add(pkg)
+            if (force) add("--force")
+        }
+        parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
+    suspend fun appEnable(pkg: String): JsonObject = writeMutex.withLock {
+        parseEnvelope<JsonObject>(run("app", "enable", pkg)).jsonObject
+    }
+
+    suspend fun appHide(pkg: String, force: Boolean = false): JsonObject = writeMutex.withLock {
+        val args = buildList {
+            add("app"); add("hide"); add(pkg)
+            if (force) add("--force")
+        }
+        parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
+    suspend fun appUnhide(pkg: String): JsonObject = writeMutex.withLock {
+        parseEnvelope<JsonObject>(run("app", "unhide", pkg)).jsonObject
+    }
+
+    suspend fun appClearData(pkg: String, force: Boolean = false): JsonObject = writeMutex.withLock {
+        val args = buildList {
+            add("app"); add("clear-data"); add(pkg); add("--yes")
+            if (force) add("--force")
+        }
+        parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
+    suspend fun appUninstall(
+        pkg: String,
+        keepData: Boolean = false,
+        force: Boolean = false,
+    ): JsonObject = writeMutex.withLock {
+        val args = buildList {
+            add("app"); add("uninstall"); add(pkg); add("--yes")
+            if (keepData) add("--keep-data")
+            if (force) add("--force")
+        }
+        parseEnvelope<JsonObject>(run(*args.toTypedArray())).jsonObject
+    }
+
+    suspend fun appExportApk(pkg: String): JsonObject = writeMutex.withLock {
+        parseEnvelope<JsonObject>(run("app", "export-apk", pkg)).jsonObject
+    }
+
+    suspend fun appProtect(pkg: String): JsonObject = writeMutex.withLock {
+        parseEnvelope<JsonObject>(run("app", "protect", pkg)).jsonObject
+    }
+
+    suspend fun appUnprotect(pkg: String): JsonObject = writeMutex.withLock {
+        parseEnvelope<JsonObject>(run("app", "unprotect", pkg)).jsonObject
+    }
+
     suspend fun set(module: String, payload: JsonObject, persist: Boolean): ApplyResult =
         writeMutex.withLock {
             val args = buildList {

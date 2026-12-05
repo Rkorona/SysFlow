@@ -63,6 +63,8 @@ import io.sysflow.feature.settings.SettingsScreen
 import io.sysflow.feature.mem.MemScreen
 import io.sysflow.feature.process.ProcessScreen
 import io.sysflow.feature.display.DisplayScreen
+import io.sysflow.feature.app.AppDetailScreen
+import io.sysflow.feature.app.AppListScreen
 import io.sysflow.feature.network.FirewallScreen
 import io.sysflow.feature.network.NetworkConnectionsScreen
 import io.sysflow.feature.network.NetworkScreen
@@ -93,6 +95,8 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
     var networkDetail by rememberSaveable { mutableStateOf(false) }
     var networkConnectionsOpen by rememberSaveable { mutableStateOf(false) }
     var networkFirewallOpen by rememberSaveable { mutableStateOf(false) }
+    var appDetail by rememberSaveable { mutableStateOf(false) }
+    var appSelectedPkg by rememberSaveable { mutableStateOf<String?>(null) }
     var batteryOpenedFromOverview by rememberSaveable { mutableStateOf(false) }
     var adaptiveDetail by rememberSaveable { mutableStateOf(false) }
     var cpusetDetail by rememberSaveable { mutableStateOf(false) }
@@ -130,6 +134,8 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
         networkDetail = networkDetail,
         networkConnectionsOpen = networkConnectionsOpen,
         networkFirewallOpen = networkFirewallOpen,
+        appDetail = appDetail,
+        appSelectedPkg = appSelectedPkg,
         eventHistoryOpen = eventHistoryOpen,
         moduleActivityOpen = moduleActivityOpen,
         adaptiveDetail = adaptiveDetail,
@@ -189,6 +195,12 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
                 eventModuleFilter = null
             }
             moduleActivityOpen -> moduleActivityOpen = false
+            route.destination == Destination.Modules && route.appSelectedPkg != null ->
+                appSelectedPkg = null
+            route.destination == Destination.Modules && route.appDetail -> {
+                appDetail = false
+                current = Destination.Modules
+            }
             route.destination == Destination.Modules && route.networkFirewallOpen ->
                 networkFirewallOpen = false
             route.destination == Destination.Modules && route.networkConnectionsOpen ->
@@ -355,6 +367,17 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
                 ModuleTheme("storage") { StorageScreen() }
             route.destination == Destination.Modules && route.displayDetail ->
                 ModuleTheme("display") { DisplayScreen() }
+            route.destination == Destination.Modules && route.appDetail && route.appSelectedPkg != null ->
+                ModuleTheme("app") {
+                    AppDetailScreen(
+                        packageName = route.appSelectedPkg,
+                        onUninstalled = { appSelectedPkg = null },
+                    )
+                }
+            route.destination == Destination.Modules && route.appDetail ->
+                ModuleTheme("app") {
+                    AppListScreen(onOpenDetail = { pkg -> appSelectedPkg = pkg })
+                }
             route.destination == Destination.Modules && route.networkDetail && route.networkFirewallOpen ->
                 ModuleTheme("network") { FirewallScreen() }
             route.destination == Destination.Modules && route.networkDetail && route.networkConnectionsOpen ->
@@ -412,6 +435,20 @@ fun SysFlowApp(viewModel: AppViewModel = koinViewModel()) {
                         storageReady = caps.modules["storage"]?.supported == true,
                         displayReady = caps.modules["display"]?.supported == true,
                         networkReady = caps.modules["network"]?.supported == true,
+                        appReady = caps.modules["app"]?.supported == true,
+                        onOpenApp = {
+                            cpuDetail = false
+                            batteryDetail = false
+                            wakelockDetail = false
+                            memDetail = false
+                            processDetail = false
+                            storageDetail = false
+                            displayDetail = false
+                            networkDetail = false
+                            appSelectedPkg = null
+                            appDetail = true
+                            current = Destination.Modules
+                        },
                         onOpenDisplay = {
                             cpuDetail = false
                             batteryDetail = false
@@ -606,6 +643,8 @@ private data class ScreenRoute(
     val networkDetail: Boolean = false,
     val networkConnectionsOpen: Boolean = false,
     val networkFirewallOpen: Boolean = false,
+    val appDetail: Boolean = false,
+    val appSelectedPkg: String? = null,
     val eventHistoryOpen: Boolean = false,
     val moduleActivityOpen: Boolean = false,
     val adaptiveDetail: Boolean = false,
@@ -625,8 +664,9 @@ private data class ScreenRoute(
     val depth: Int
         get() = when {
             batteryDetail && batteryRankingOpen -> 3
+            appDetail && appSelectedPkg != null -> 3
             networkDetail && (networkConnectionsOpen || networkFirewallOpen) -> 3
-            eventHistoryOpen || moduleActivityOpen || batteryDetail || wakelockDetail || memDetail || processDetail || storageDetail || displayDetail || networkDetail -> 2
+            eventHistoryOpen || moduleActivityOpen || batteryDetail || wakelockDetail || memDetail || processDetail || storageDetail || displayDetail || networkDetail || appDetail -> 2
             cpuDetail && (adaptiveDetail || screenOffDetail || cpusetDetail) -> 3
             cpuDetail -> 2
             destination == Destination.Settings && (diagnosticsDetail || adaptiveDetail) -> 2
@@ -648,6 +688,8 @@ private fun routeTitle(route: ScreenRoute): String? = when {
     route.destination == Destination.Modules && route.processDetail -> "进程管理"
     route.destination == Destination.Modules && route.storageDetail -> "储存管理"
     route.destination == Destination.Modules && route.displayDetail -> "显示管理"
+    route.destination == Destination.Modules && route.appDetail && route.appSelectedPkg != null -> "应用详情"
+    route.destination == Destination.Modules && route.appDetail -> "应用管理"
     route.destination == Destination.Modules && route.networkDetail && route.networkFirewallOpen -> "应用防火墙"
     route.destination == Destination.Modules && route.networkDetail && route.networkConnectionsOpen -> "活动连接"
     route.destination == Destination.Modules && route.networkDetail -> "网络管理"

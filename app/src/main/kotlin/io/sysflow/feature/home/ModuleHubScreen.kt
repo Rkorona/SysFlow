@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Dns
@@ -47,6 +49,8 @@ fun ModuleHubScreen(
     onOpenDisplay: () -> Unit = {},
     networkReady: Boolean = false,
     onOpenNetwork: () -> Unit = {},
+    appReady: Boolean = false,
+    onOpenApp: () -> Unit = {},
 ) {
     val cpuReady = caps.modules["cpu"]?.supported == true
     val batterySupported = batteryReady || caps.modules["battery"]?.supported == true
@@ -56,6 +60,7 @@ fun ModuleHubScreen(
     val storageSupported = storageReady || caps.modules["storage"]?.supported == true
     val displaySupported = displayReady || caps.modules["display"]?.supported == true
     val networkSupported = networkReady || caps.modules["network"]?.supported == true
+    val appSupported = appReady || caps.modules["app"]?.supported == true
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
@@ -157,6 +162,18 @@ fun ModuleHubScreen(
                         tone = MaterialTheme.sysFlowColors.tones.wakelock,
                         onClick = if (wakelockReady) onOpenWakelock else null,
                     )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModuleFeatureCard(
+                        modifier = Modifier.weight(1f),
+                        title = "应用管理",
+                        subtitle = "冻结 · 隐藏 · 导出",
+                        icon = Icons.Rounded.Apps,
+                        ready = appSupported,
+                        tone = MaterialTheme.sysFlowColors.tones.process,
+                        onClick = if (appSupported) onOpenApp else null,
+                    )
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }

@@ -16,6 +16,7 @@ import io.sysflow.feature.mem.MemViewModel
 import io.sysflow.feature.process.ProcessTuningStore
 import io.sysflow.feature.process.ProcessViewModel
 import io.sysflow.feature.display.DisplayViewModel
+import io.sysflow.feature.app.AppViewModel as AppManagerViewModel
 import io.sysflow.feature.network.NetworkViewModel
 import io.sysflow.feature.storage.StorageViewModel
 import io.sysflow.feature.wakelock.WakelockViewModel
@@ -53,6 +54,7 @@ internal val appModule = module {
     viewModel { StorageViewModel(get()) }
     viewModel { DisplayViewModel(get()) }
     viewModel { NetworkViewModel(get()) }
+    viewModel { AppManagerViewModel(get()) }
 }
 
 class SysFlowApplication : Application() {
