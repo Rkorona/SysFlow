@@ -18,7 +18,7 @@ order and the state.
 | Wakelock | §3.20 | ✅ implemented (hardening P0–P3 done) | — |
 | Memory | §3.24 | ✅ Step 0–8; Step 9 (zRAM resize) parked | — |
 | Process | §3.25 | ✅ implemented, device-verified | optional cross-check items |
-| Storage | §3.26 | 🚧 Step 0–5 host-complete | `storage probe` on device + acceptance |
+| Storage | §3.26 | ✅ implemented, **device-probed 2026-12-05** | — |
 | Display / refresh rate | §3.27 | ✅ implemented, **device-accepted 2026-12-03** | — |
 | Network | §3.29 | 🚧 P1/P2 (`dns`, `data-saver`, `connections`) + P3 Step 7–9 host-complete | 真机 P3 防火墙验收（§10 #9–17） |
 | App manager | §3.28 | 🚧 Step 0–5 (Rust verbs + APK `feature/app/` M3E UI) host-complete | 真机 `app` 模块验收 |

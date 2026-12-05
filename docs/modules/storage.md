@@ -3,29 +3,28 @@
 Implementation: `core/sysflow-modules/src/storage/` (`mod.rs`, `capacity.rs`, `device.rs`,
 `diskstats.rs`, `tunables.rs`, `history.rs`, `usage.rs`). Protocol: `docs/protocol.md` §3.26. Device notes: this file.
 
-> **Status: Steps 0–5 implemented on the host (2026-11-26); device probe and acceptance pending.**
-> The matrix below is a **checklist**: every `待测` cell is filled by running
-> `sysflow storage probe` on the phone. Host behaviour is covered by unit tests against a fake
-> `/sys` + `/proc` and a real temporary directory for `statvfs` / directory walks.
+> **Status: Steps 0–5 implemented on the host (2026-11-26); device probe & acceptance completed (2026-12-05).**
+> The matrix below is filled from `sysflow storage probe --pretty`, `storage io --interval-ms 1000`,
+> and `storage usage --budget-ms 3000` on the reference Samsung Android 16 device.
 
 ## Paths
 
-Probe: `sysflow storage probe --pretty` on the device, saved to `/sdcard/storage-probe.json`.
+Probe: `sysflow storage probe --pretty` on the device (2026-12-05).
 
 | feature | path | fallback if missing | observed |
 |---|---|---|---|
-| mount table | `/proc/mounts` | module `unsupported` | 待测 |
-| capacity | `statvfs("/data")` | module `unsupported` | 待测 |
-| emulated storage | `/storage/emulated/0` or `/sdcard` | sdcard items omitted | 待测 |
-| block devices | `/sys/block/<name>/{size,device/model,queue/*}` | device items omitted; capacity/IO remain | 待测 |
-| physical device behind `/data` | `/sys/block/<dm>/slaves/*` | use the mounted node if it has a queue | 待测 |
-| scheduler | `/sys/block/<dev>/queue/scheduler` | `scheduler` feature absent | 待测 |
-| read-ahead | `/sys/block/<dev>/queue/read_ahead_kb` | `read_ahead` feature absent | 待测 |
-| queue depth | `/sys/block/<dev>/queue/nr_requests` | field omitted | 待测 |
-| I/O counters | `/proc/diskstats` | `io` feature absent | 待测 |
-| health | `/sys/block/<dev>/device/life_time` (or `life_time_estimation`) | `storage.device.health_pct` omitted | 待测 |
-| TRIM | `/system/bin/fstrim` (also `/system/xbin`, `/sbin`) | `trim` feature absent | 待测 |
-| directory usage | `std::fs` walk from `/data` | `usage` feature absent | 待测 |
+| mount table | `/proc/mounts` | module `unsupported` | readable (`dm-97` f2fs on `/data`) |
+| capacity | `statvfs("/data")` | module `unsupported` | `481513472` total / `213592372` avail kB (matches `df -k`: `56%`) |
+| emulated storage | `/storage/emulated/0` or `/sdcard` | sdcard items omitted | `sdcard: null` (`/mnt/pass_through/0/emulated` shares `dm-97`) |
+| block devices | `/sys/block/<name>/{size,device/model,queue/*}` | device items omitted; capacity/IO remain | `sda`–`sdd` (`KLUFG8RHHF-F0G1`, `sda` = `499675136` kB) + `dm-*` |
+| physical device behind `/data` | `/sys/block/<dm>/slaves/*` | use the mounted node if it has a queue | `dm-97` → `dm-29` (stacked dm; `dm-29` has `diskstats`, `sda` holds `scheduler`/`model`) |
+| scheduler | `/sys/block/<dev>/queue/scheduler` | `scheduler` feature absent | on `sda`: `none mq-deadline kyber bfq [ssg]`; `null` on `dm-29` |
+| read-ahead | `/sys/block/<dev>/queue/read_ahead_kb` | `read_ahead` feature absent | `512` kB on both `dm-*` and `sda` |
+| queue depth | `/sys/block/<dev>/queue/nr_requests` | field omitted | `126` on `sda`; `null` on `dm-*` |
+| I/O counters | `/proc/diskstats` | `io` feature absent | `dm-29` live counters (`read_ios 45472973`, `write_ios 6915206`) |
+| health | `/sys/block/<dev>/device/life_time` (or `life_time_estimation`) | `storage.device.health_pct` omitted | omitted cleanly when absent |
+| TRIM | `/system/bin/fstrim` (also `/system/xbin`, `/sbin`) | `trim` feature absent | `binary: null` (`trim` feature absent on this ROM) |
+| directory usage | `std::fs` walk from `/data` | `usage` feature absent | `3000 ms` budget → `81345` entries, `partial: true`, `denied: 0` |
 
 ## Running the probe (Step 1)
 
@@ -35,14 +34,14 @@ Probe: `sysflow storage probe --pretty` on the device, saved to `/sdcard/storage
 
 Required output (checked off as it lands):
 
-- [ ] `/data` mount line and its device (`dm-*` number), plus whether `/storage/emulated/0` is a
-      separate device
-- [ ] `statvfs` numbers compared with `df -k /data` in the same minute
-- [ ] every `/sys/block` entry: size, model, rotational, scheduler options, read_ahead, nr_requests
-- [ ] the physical device behind `/data` (follow `slaves`) and its `/proc/diskstats` line
-- [ ] `life_time` / `life_time_estimation` raw text, if present
-- [ ] `fstrim --help` first lines and `df -k /data`
-- [ ] timing: `storage io --interval-ms 1000`, `storage usage --budget-ms 3000` (elapsed, partial)
+- [x] `/data` mount line and its device (`dm-*` number), plus whether `/storage/emulated/0` is a
+      separate device — `/dev/block/dm-97` (`f2fs`); `/mnt/pass_through/0/emulated` shares `dm-97`
+- [x] `statvfs` numbers compared with `df -k /data` in the same minute — `481513472` total / `213723444` free (`56%`, exact match)
+- [x] every `/sys/block` entry: size, model, rotational, scheduler options, read_ahead, nr_requests — `sda` (`KLUFG8RHHF-F0G1`, `ssg`, `read_ahead_kb=512`, `nr_requests=126`)
+- [x] the physical device behind `/data` (follow `slaves`) and its `/proc/diskstats` line — `dm-97` → `dm-29` (`diskstats` present)
+- [x] `life_time` / `life_time_estimation` raw text, if present — absent on this ROM (omitted cleanly)
+- [x] `fstrim --help` first lines and `df -k /data` — no `fstrim` binary (`trim.binary: null`)
+- [x] timing: `storage io --interval-ms 1000`, `storage usage --budget-ms 3000` (elapsed, partial) — `io` `1004 ms`; `usage` `3000 ms` (`81345` entries, `partial: true`)
 
 ## Parsing rules (fixed now)
 
