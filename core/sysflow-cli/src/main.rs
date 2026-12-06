@@ -2,6 +2,7 @@ use std::io::Write;
 use std::process::exit;
 
 mod app_actions;
+mod app_autostart;
 mod app_get;
 mod app_list;
 mod app_probe;
@@ -372,6 +373,7 @@ fn run_module(reg: &Registry, raw: &[String]) -> Result<Value> {
         // Hidden Step 1 diagnostic for the app manager module (pm/cmd/dumpsys/du matrix).
         "probe" if module == "app" => app_probe::run(reg),
         "list" if module == "app" => app_list::run(reg, rest),
+        "autostart" if module == "app" => app_autostart::run(reg, rest),
         "permissions" if module == "app" => app_get::run_permissions(reg, rest),
         "protect" if module == "app" => app_protect::run_protect(reg, rest, true),
         "unprotect" if module == "app" => app_protect::run_protect(reg, rest, false),

@@ -53,6 +53,7 @@ private val moduleLabels = mapOf(
     "proc" to "进程管理",
     "wakelock" to "唤醒锁",
     "network" to "网络",
+    "app" to "应用管理",
     "mock" to "模拟模块",
 )
 
@@ -67,6 +68,7 @@ private val moduleTones = mapOf(
     "system" to ModuleTone.POWER,
     "battery" to ModuleTone.POWER,
     "wakelock" to ModuleTone.POWER,
+    "app" to ModuleTone.POWER,
 )
 
 /** Short Chinese event names, keyed by the stable machine identifier. */
@@ -88,6 +90,7 @@ private val eventLabels = mapOf(
     "network_firewall_disabled" to "应用防火墙已关闭",
     "app_action" to "应用管理操作",
     "app_list_applied" to "已批量应用冻结清单",
+    "excessive_autostart" to "后台频繁自启",
     "settings_applied" to "设置已更新",
     "settings_partially_applied" to "设置部分生效",
     "settings_apply_failed" to "设置写入失败",
@@ -230,6 +233,25 @@ fun activityDetail(event: SystemEventEntity): String {
         } else {
             val name = meta.string("name") ?: "未知"
             "唤醒源「$name」持续活跃超过 30 分钟"
+        }
+        "excessive_autostart" -> {
+            val pkg = meta.string("package") ?: "应用"
+            val count = meta.number("count")?.roundPercent()
+            val top = meta.string("top_type")?.let {
+                when (it.lowercase()) {
+                    "broadcast" -> "广播"
+                    "service", "bound-service" -> "服务"
+                    "content provider" -> "内容提供者"
+                    "job" -> "定时任务"
+                    "restart" -> "进程重启"
+                    else -> it
+                }
+            }
+            buildString {
+                append(pkg)
+                if (count != null) append(" 今日后台拉起 $count 次") else append(" 后台频繁自启")
+                if (top != null) append("（主要：$top）")
+            }
         }
         "walt_guard_boot_failed" -> "开机后 WALT 护栏未能写入"
         "walt_guard_boot_mismatch" -> "开机后 WALT 护栏与原始值不一致"

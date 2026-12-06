@@ -212,6 +212,10 @@ fun AppDetailScreen(
             }
 
             item {
+                AutostartSection(detail.autostart)
+            }
+
+            item {
                 AppOpsSection(
                     ops = state.appOps,
                     loading = state.appOpsLoading,
@@ -260,6 +264,41 @@ private fun UadSection(uad: UadEntry) {
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun AutostartSection(autostart: AppAutostart) {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle("后台自启统计")
+        if (autostart.count == 0L && autostart.totalCount == 0L) {
+            ExpressiveCard {
+                Text(
+                    "今日暂未检测到后台自启记录。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            val rows = buildList {
+                add("今日后台拉起" to "${autostart.count} 次")
+                add("累计后台拉起" to "${autostart.totalCount} 次")
+                if (autostart.topType != null) {
+                    add("主要拉起方式" to autostartTypeLabel(autostart.topType))
+                }
+                if (autostart.byType.isNotEmpty()) {
+                    val breakdown = autostart.byType.entries
+                        .sortedByDescending { it.value }
+                        .joinToString(" · ") { (k, v) -> "${autostartTypeLabel(k)} $v" }
+                    add("拉起类型分布" to breakdown)
+                }
+                autostart.lastComponent?.takeIf { it.isNotBlank() }?.let { comp ->
+                    add("最近触发组件" to comp)
+                }
+            }
+            SegmentedValueList(rows = rows)
         }
     }
 }

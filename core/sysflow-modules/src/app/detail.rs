@@ -212,6 +212,21 @@ pub fn get_with(
     let app_state = state::load(state_dir);
     let roles = protection::resolve_roles(fs, run);
     let prot = protection::evaluate_roles(package, uid, &app_state.protected, &roles);
+    let autostart = app_state
+        .autostart
+        .packages
+        .get(package)
+        .map(super::autostart::stats_to_json)
+        .unwrap_or_else(|| {
+            json!({
+                "count": 0,
+                "total_count": 0,
+                "last_ts_ms": null,
+                "top_type": null,
+                "by_type": {},
+                "last_component": null,
+            })
+        });
 
     Ok(json!({
         "package": package,
@@ -236,6 +251,7 @@ pub fn get_with(
         "stopped": dump.stopped,
         "debuggable": dump.debuggable,
         "protection": prot.to_json(),
+        "autostart": autostart,
         "permissions": {
             "granted": dump.granted_runtime,
             "denied": dump.denied_runtime,

@@ -440,3 +440,134 @@ fn dynamic_roles_protect_dialer_sms_and_alarm() {
     assert_eq!(oem_prot.reason, Some("system critical package"));
     assert!(!oem_prot.bypassable);
 }
+
+#[test]
+fn autostart_parses_events_excludes_activities_and_dedupes_watermark() {
+    let raw = "\
+1733486400.100  1000  1000 I am_proc_start: [0,2001,10123,com.example.noisy,broadcast,{com.example.noisy/.BootReceiver}]
+1733486401.250  1000  1000 I am_proc_start: [0,2002,10123,com.example.noisy:push,service,{com.example.noisy/.PushService}]
+1733486402.000  1000  1000 I am_proc_start: [0,2003,10124,com.example.userapp,activity,{com.example.userapp/.MainActivity}]
+1733486403.500  1000  1000 I am_proc_start: [0,2004,10125,com.example.provider,content provider,{com.example.provider/.InitProvider}]
+";
+    let parsed = autostart::parse_am_proc_start_lines(raw);
+    assert_eq!(parsed.len(), 4);
+    assert_eq!(parsed[0].package, "com.example.noisy");
+    assert_eq!(parsed[0].ts_ms, 1_733_486_400_100);
+    assert_eq!(parsed[1].package, "com.example.noisy");
+    assert!(!autostart::is_background_start(&parsed[2].hosting_type));
+
+    let root = temp("autostart-watermark");
+    let state_dir = root.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+
+    let s1 = autostart::ingest_records(Some(&state_dir), None, &parsed, 1_733_486_405);
+    assert_eq!(s1.new_background_starts, 3);
+    assert_eq!(s1.active_packages, 2);
+    assert_eq!(s1.top_count, 2);
+
+    // Re-ingesting the same buffer must not double-count.
+    let s2 = autostart::ingest_records(Some(&state_dir), None, &parsed, 1_733_486_410);
+    assert_eq!(s2.new_background_starts, 0);
+    assert_eq!(s2.top_count, 2);
+
+    // Day rollover resets `count` but keeps `total_count`.
+    let next_day_recs = autostart::parse_am_proc_start_lines(
+        "1733572805.000  1000  1000 I am_proc_start: [0,2005,10123,com.example.noisy,job,{com.example.noisy/.SyncJob}]\n",
+    );
+    let s3 = autostart::ingest_records(Some(&state_dir), None, &next_day_recs, 1_733_572_810);
+    assert_eq!(s3.new_background_starts, 1);
+    let st = state::load(Some(&state_dir));
+    let noisy = &st.autostart.packages["com.example.noisy"];
+    assert_eq!(noisy.count, 1);
+    assert_eq!(noisy.total_count, 3);
+}
+
+#[test]
+fn autostart_emits_excessive_event_and_integrates_list_and_detail() {
+    use sysflow_core::event::{EventFilter, EventStore};
+
+    let root = temp("autostart-events");
+    let data_dir = root.join("data");
+    let state_dir = data_dir.join("state");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    write(&root, "system/bin/cmd", "");
+    write(&root, "system/bin/dumpsys", "");
+    write(&root, "system/bin/logcat", "");
+    write(
+        &root,
+        "data/system/packages.list",
+        "com.example.noisy 10123 0 /data/user/0/com.example.noisy default 0 1 1 none\n\
+         com.example.quiet 10124 0 /data/user/0/com.example.quiet default 0 1 1 none\n",
+    );
+    write(&root, "data/app/com.example.noisy/base.apk", "APK1");
+    write(&root, "data/app/com.example.quiet/base.apk", "APK2");
+
+    let mut log_lines = String::new();
+    for i in 0..11u32 {
+        log_lines.push_str(&format!(
+            "17334864{i:02}.100  1000  1000 I am_proc_start: [0,{},10123,com.example.noisy,broadcast,{{com.example.noisy/.BootReceiver}}]\n",
+            3000 + i
+        ));
+    }
+    log_lines.push_str(
+        "1733486420.100  1000  1000 I am_proc_start: [0,3099,10124,com.example.quiet,service,{com.example.quiet/.BgService}]\n",
+    );
+
+    let runner = move |_exe: &str, args: &[&str], _timeout: Duration| -> sysflow_core::Result<String> {
+        match args {
+            ["-b", "events", "-v", "epoch", "-d", "-s", "am_proc_start"] => Ok(log_lines.clone()),
+            ["package", "list", "packages", "-f", "-U", "--user", "0"] => Ok(
+                "package:/data/app/com.example.noisy/base.apk=com.example.noisy uid:10123\n\
+                 package:/data/app/com.example.quiet/base.apk=com.example.quiet uid:10124\n"
+                    .into(),
+            ),
+            ["package", "list", "packages", "-d", "--user", "0"] => Ok(String::new()),
+            ["package", "path", "--user", "0", "com.example.noisy"] => {
+                Ok("package:/data/app/com.example.noisy/base.apk\n".into())
+            }
+            ["package", "com.example.noisy"] => Ok("versionCode=1 minSdk=26 targetSdk=34\nversionName=1.0\n".into()),
+            _ => Err(Error::io(format!("unexpected: {args:?}"))),
+        }
+    };
+
+    let sysfs = Sysfs::new(&root);
+    let events = EventStore::new(&data_dir);
+    let summary = autostart::poll_and_record(&sysfs, Some(&state_dir), Some(&events), &runner).unwrap();
+    assert_eq!(summary.new_background_starts, 12);
+    assert_eq!(summary.top_count, 11);
+
+    let emitted = events
+        .list(EventFilter {
+            module: Some("app"),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(emitted.len(), 1);
+    assert_eq!(emitted[0].event_type, "excessive_autostart");
+    assert_eq!(emitted[0].metadata["package"], json!("com.example.noisy"));
+    assert_eq!(emitted[0].metadata["count"], json!(11));
+
+    // `app list --sort autostart` puts noisy first with autostart_count = 11.
+    let list_out = inventory::run_with(
+        &sysfs,
+        Some(&state_dir),
+        &runner,
+        &inventory::ListOptions {
+            sort: inventory::SortBy::Autostart,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let pkgs = list_out["packages"].as_array().unwrap();
+    assert_eq!(pkgs[0]["package"], json!("com.example.noisy"));
+    assert_eq!(pkgs[0]["autostart_count"], json!(11));
+    assert_eq!(pkgs[0]["autostart_top_type"], json!("broadcast"));
+    assert_eq!(pkgs[1]["package"], json!("com.example.quiet"));
+    assert_eq!(pkgs[1]["autostart_count"], json!(1));
+
+    // `app get` includes the detailed `autostart` breakdown.
+    let detail_out = detail::get_with(&sysfs, Some(&state_dir), &runner, "com.example.noisy", 0).unwrap();
+    assert_eq!(detail_out["autostart"]["count"], json!(11));
+    assert_eq!(detail_out["autostart"]["by_type"]["broadcast"], json!(11));
+}

@@ -48,6 +48,7 @@ pub enum SortBy {
     Name,
     Size,
     Updated,
+    Autostart,
 }
 
 impl SortBy {
@@ -56,8 +57,9 @@ impl SortBy {
             "name" => Ok(SortBy::Name),
             "size" => Ok(SortBy::Size),
             "updated" => Ok(SortBy::Updated),
+            "autostart" => Ok(SortBy::Autostart),
             other => Err(Error::invalid_arg(format!(
-                "invalid --sort {other:?} (expected name|size|updated)"
+                "invalid --sort {other:?} (expected name|size|updated|autostart)"
             ))),
         }
     }
@@ -177,6 +179,9 @@ pub fn run_with(
     opts: &ListOptions<'_>,
 ) -> Result<Value> {
     let started = Instant::now();
+    if opts.refresh {
+        let _ = super::autostart::poll_and_record(fs, state_dir, None, run);
+    }
     let mut app_state = state::load(state_dir);
 
     let (inventory, cached, fetch_ms) = if !opts.refresh && app_state.is_inventory_fresh(opts.user)
@@ -213,6 +218,7 @@ pub fn run_with(
         })
         .collect();
 
+    let autostart_map = &app_state.autostart.packages;
     match opts.sort {
         SortBy::Name => filtered.sort_by(|a, b| a.package.cmp(&b.package)),
         SortBy::Size => filtered.sort_by(|a, b| {
@@ -227,6 +233,20 @@ pub fn run_with(
                 .cmp(&a.version_code.unwrap_or(0))
                 .then_with(|| a.package.cmp(&b.package))
         }),
+        SortBy::Autostart => filtered.sort_by(|a, b| {
+            let sa = autostart_map.get(&a.package);
+            let sb = autostart_map.get(&b.package);
+            let ca = sa.map_or(0, |s| s.count);
+            let cb = sb.map_or(0, |s| s.count);
+            let ta = sa.map_or(0, |s| s.total_count);
+            let tb = sb.map_or(0, |s| s.total_count);
+            let la = sa.map_or(0, |s| s.last_ts_ms);
+            let lb = sb.map_or(0, |s| s.last_ts_ms);
+            cb.cmp(&ca)
+                .then_with(|| tb.cmp(&ta))
+                .then_with(|| lb.cmp(&la))
+                .then_with(|| a.package.cmp(&b.package))
+        }),
     }
 
     let limit = opts.limit.clamp(1, MAX_LIMIT);
@@ -238,6 +258,7 @@ pub fn run_with(
     let packages: Vec<Value> = filtered
         .iter()
         .map(|pkg| {
+            let auto = autostart_map.get(&pkg.package);
             json!({
                 "package": pkg.package,
                 "uid": pkg.uid,
@@ -248,6 +269,10 @@ pub fn run_with(
                 "system": pkg.system,
                 "disabled": pkg.disabled,
                 "installer": pkg.installer,
+                "autostart_count": auto.map_or(0, |s| s.count),
+                "autostart_total": auto.map_or(0, |s| s.total_count),
+                "autostart_last_ts_ms": auto.and_then(|s| (s.last_ts_ms > 0).then_some(s.last_ts_ms)),
+                "autostart_top_type": auto.and_then(|s| s.top_type()),
             })
         })
         .collect();

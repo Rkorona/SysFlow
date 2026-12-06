@@ -167,6 +167,7 @@ fun AppListScreen(
                 ) {
                     listOf(
                         "name" to "按包名",
+                        "autostart" to "按自启",
                         "size" to "按体积",
                         "updated" to "按版本",
                     ).forEach { (key, label) ->
@@ -372,6 +373,12 @@ private fun AppSegmentRow(
                 color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (pkg.autostartCount > 0) {
+            StatusPill(
+                text = "自启 ${pkg.autostartCount}次",
+                tone = if (pkg.autostartCount >= 10) StatusTone.Warning else StatusTone.Info,
             )
         }
         if (uad != null) {

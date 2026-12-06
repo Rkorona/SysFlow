@@ -3,7 +3,7 @@
 //! Stores the 60 s inventory/disabled cache and the permanent user-protected package list (§6.3).
 //! Never participates in `config.json`, `drift`, or `apply-boot` (decision A1).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,62 @@ pub struct CachedPackage {
     pub installer: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AutostartPackageStats {
+    #[serde(default)]
+    pub count: u64,
+    #[serde(default)]
+    pub total_count: u64,
+    #[serde(default)]
+    pub last_ts_ms: u64,
+    #[serde(default)]
+    pub by_type: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub last_component: Option<String>,
+}
+
+impl AutostartPackageStats {
+    pub fn top_type(&self) -> Option<&str> {
+        self.by_type
+            .iter()
+            .max_by(|(ka, va), (kb, vb)| va.cmp(vb).then_with(|| kb.cmp(ka)))
+            .map(|(k, _)| k.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AutostartState {
+    #[serde(default)]
+    pub day_key: u64,
+    #[serde(default)]
+    pub last_log_ts_ms: u64,
+    #[serde(default)]
+    pub last_log_pid: u32,
+    #[serde(default)]
+    pub last_poll_secs: u64,
+    #[serde(default)]
+    pub packages: BTreeMap<String, AutostartPackageStats>,
+}
+
+impl AutostartState {
+    pub fn roll_day(&mut self, now_secs: u64) -> bool {
+        let day = now_secs / 86_400;
+        if self.day_key == 0 {
+            self.day_key = day;
+            return false;
+        }
+        if self.day_key != day {
+            self.day_key = day;
+            for stats in self.packages.values_mut() {
+                stats.count = 0;
+                stats.by_type.clear();
+            }
+            return true;
+        }
+        false
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default = "default_version")]
@@ -40,6 +96,8 @@ pub struct AppState {
     pub protected: BTreeSet<String>,
     #[serde(default)]
     pub list_ms: u64,
+    #[serde(default)]
+    pub autostart: AutostartState,
 }
 
 fn default_version() -> u32 {

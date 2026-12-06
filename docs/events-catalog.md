@@ -7,13 +7,14 @@ The event protocol is **open-world** (see `docs/protocol.md` §3.10 and
 an allow-list. A new module or event type is always allowed — write the producer, run
 `tools/check-events.py`, and commit the regenerated catalog.
 
-- Producer occurrences: 49 (42 Rust, 7 shell), 40 unique `module/category/event_type` triples
+- Producer occurrences: 50 (43 Rust, 7 shell), 41 unique `module/category/event_type` triples
 - Dynamic producers (not statically resolvable): 21
 
 ## Literal producers
 
 | module | category | event_type | producer |
 |---|---|---|---|
+| `app` | `lifecycle` | `excessive_autostart` | `core/sysflow-modules/src/app/autostart.rs:265` |
 | `battery` | `charging` | `charging_started` | `module/service.sh:111` |
 | `battery` | `charging` | `charging_stopped` | `module/service.sh:131` |
 | `battery` | `charging` | `fully_charged` | `module/service.sh:121` |

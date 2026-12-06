@@ -9,6 +9,7 @@
 //! measured on hardware before Step 3+ verbs are wired.
 
 pub mod actions;
+pub mod autostart;
 pub mod detail;
 pub mod export;
 pub mod inventory;
@@ -19,13 +20,16 @@ pub mod state;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use sysflow_core::command;
 use sysflow_core::error::{Error, Result};
+use sysflow_core::event::EventStore;
 use sysflow_core::module::{ApplyResult, Caps, Module};
 use sysflow_core::schema::Schema;
 use sysflow_core::sysfs::Sysfs;
+
+const AUTOSTART_SAMPLE_SECS: u64 = 60;
 
 pub const PACKAGES_LIST: &str = "/data/system/packages.list";
 pub const PM_BINARIES: &[&str] = &["/system/bin/pm", "/system/xbin/pm"];
@@ -52,6 +56,7 @@ pub fn binary<'a>(fs: &Sysfs, candidates: &[&'a str]) -> Option<&'a str> {
 pub struct AppModule {
     fs: Sysfs,
     state_dir: Option<PathBuf>,
+    events: Option<EventStore>,
 }
 
 impl AppModule {
@@ -59,14 +64,24 @@ impl AppModule {
         AppModule {
             fs,
             state_dir: None,
+            events: None,
         }
     }
 
     pub fn with_state_dir(fs: Sysfs, state_dir: impl Into<PathBuf>) -> Self {
+        let state_dir = state_dir.into();
+        let events = state_dir.parent().map(EventStore::new);
         AppModule {
             fs,
-            state_dir: Some(state_dir.into()),
+            state_dir: Some(state_dir),
+            events,
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_events(mut self, events: EventStore) -> Self {
+        self.events = Some(events);
+        self
     }
 
     pub fn fs(&self) -> &Sysfs {
@@ -105,6 +120,9 @@ impl Module for AppModule {
             features.push("uninstall");
             features.push("export_apk");
         }
+        if binary(&self.fs, autostart::LOGCAT_BINARIES).is_some() {
+            features.push("autostart");
+        }
         features.push("protection");
         Caps::supported(&features)
     }
@@ -129,6 +147,37 @@ impl Module for AppModule {
 
     fn in_snapshot(&self) -> bool {
         false
+    }
+
+    fn sample(&self) -> Option<Result<Map<String, Value>>> {
+        if binary(&self.fs, autostart::LOGCAT_BINARIES).is_none() {
+            return None;
+        }
+        let summary = match autostart::poll_and_record(
+            &self.fs,
+            self.state_dir.as_deref(),
+            self.events.as_ref(),
+            &command_runner,
+        ) {
+            Ok(s) => s,
+            Err(e) => return Some(Err(e)),
+        };
+        let mut out = Map::new();
+        out.insert(
+            "autostart_new".into(),
+            json!(summary.new_background_starts),
+        );
+        out.insert(
+            "autostart_packages".into(),
+            json!(summary.active_packages),
+        );
+        out.insert("top_autostart_count".into(), json!(summary.top_count));
+        Some(Ok(out))
+    }
+
+    fn sample_interval(&self) -> Option<Duration> {
+        binary(&self.fs, autostart::LOGCAT_BINARIES)
+            .map(|_| Duration::from_secs(AUTOSTART_SAMPLE_SECS))
     }
 }
 
