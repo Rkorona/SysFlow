@@ -24,7 +24,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::sysfs::Sysfs;
@@ -395,33 +394,12 @@ fn strip_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {
 }
 
 /// Run `dumpsys power`, giving up after `timeout` so a wedged framework cannot stall the daemon.
+///
+/// Uses `dumpsys::run_with_timeout` (which drains stdout concurrently with a watchdog) instead of
+/// polling `Child::try_wait()` before reading stdout: `dumpsys power` on modern Android builds
+/// routinely exceeds the 64 KiB pipe buffer and would otherwise deadlock until killed by the timeout.
 fn read_power_dump(timeout: Duration) -> Option<String> {
-    let mut child = Command::new("dumpsys")
-        .arg("power")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return None;
-                }
-                let output = child.wait_with_output().ok()?;
-                return Some(String::from_utf8_lossy(&output.stdout).into_owned());
-            }
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(_) => return None,
-        }
-    }
+    crate::dumpsys::run_with_timeout(&["power"], timeout).ok()
 }
 
 #[cfg(test)]
